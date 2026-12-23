@@ -1,0 +1,11 @@
+/out/
+/.vs/
+/build/
+*.exe
+*.obj
+*.pdb
+*.res
+*.dxv
+*.zip
+*.user
+*.log
