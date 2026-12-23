@@ -264,7 +264,7 @@ void content(){
   row(L"SMART and temperature are not monitored.");
   button(x,y+18,215,L"Refresh drive details",35,true);
  }else if(page==4){
-  row(L"DriveX     /     Desktop preview 0.5");
+  row(L"DriveX     /     Desktop preview 0.6");
   row(L"Wi-Fi sharing is opt-in. No telemetry or cloud sync.");
   row(L"Vault protection applies only to encrypted copies.");
   button(x,y+18,252,hidden?L"Hide hidden and system files":L"Show hidden and system files",36);
@@ -663,6 +663,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
  HFONT font=CreateFontW(-15,0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
  SendMessageW(address,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,0x1501,TRUE,(LPARAM)L"Search this folder");
  DragAcceptFiles(win,TRUE);page=pcPage;scan();ShowWindow(win,SW_SHOWMAXIMIZED);UpdateWindow(win);
+ if(!wcscmp(args,L"--wifi")&&!drives.empty())action(27);
  if(!wcscmp(args,L"--smoke")){
   if(!IsZoomed(win)||page!=pcPage){DestroyWindow(win);return 53;}
   if(drives.empty()){DestroyWindow(win);return 0;}
@@ -703,6 +704,8 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
  }
  DeleteObject(font);OleUninitialize();return 0;
 }
+
+
 
 
 

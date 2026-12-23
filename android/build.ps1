@@ -9,7 +9,7 @@ $lib="$sdk\platforms\android-36\android.jar"
 New-Item -ItemType Directory -Force out/apk/classes,out/apk/dex | Out-Null
 function Invoke-CheckedTool { $tool=$args[0]; $params=$args[1..($args.Length-1)]; & $tool @params; if($LASTEXITCODE){throw "$tool failed"}}
 Invoke-CheckedTool "$bt\aapt2.exe" link -o out/apk/base.apk -I $lib --manifest android/AndroidManifest.xml
-Invoke-CheckedTool javac -encoding UTF-8 -source 8 -target 8 -classpath "$lib;out/deps/zxing.jar" -d out/apk/classes android/Main.java
+Invoke-CheckedTool javac -encoding UTF-8 -source 8 -target 8 -classpath "$lib;out/deps/zxing.jar" -d out/apk/classes android/Main.java android/Downloads.java
 Invoke-CheckedTool jar cf out/apk/main.jar -C out/apk/classes .
 Invoke-CheckedTool "$bt\d8.bat" --min-api 26 --lib $lib --output out/apk/dex out/apk/main.jar out/deps/zxing.jar
 Invoke-CheckedTool jar uf out/apk/base.apk -C out/apk/dex classes.dex
@@ -19,7 +19,8 @@ if(!(Test-Path out/apk/local.p12)){
  Set-Content out/apk/local.pass $pass -Encoding ascii
  & keytool -genkeypair -alias local -keystore out/apk/local.p12 -storepass $pass -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=DriveX Local Build"
 }
-Invoke-CheckedTool "$bt\apksigner.bat" sign --ks out/apk/local.p12 --ks-pass file:out/apk/local.pass --out out/DriveX-Android.apk out/apk/aligned.apk
-Invoke-CheckedTool "$bt\apksigner.bat" verify --verbose out/DriveX-Android.apk
+Invoke-CheckedTool "$bt\apksigner.bat" sign --ks out/apk/local.p12 --ks-pass file:out/apk/local.pass --out out/DriveX-Android-0.6.apk out/apk/aligned.apk
+Invoke-CheckedTool "$bt\apksigner.bat" verify --verbose out/DriveX-Android-0.6.apk
+
 
 

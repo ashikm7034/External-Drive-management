@@ -68,7 +68,8 @@ sealed partial class Session : IDisposable {
             foreach(var c in live)c.Close();
         }
     }
-    public Session(IPAddress ip,string[] files,int port,string root=null,bool upload=false){
+    public Session(IPAddress ip,string[] files,int port,string root=null,bool upload=false,bool downloads=false){
+        downloadsOnly=downloads;
         drive=root;canUpload=upload;
         paths=(string[])files.Clone();
         using(var rsa=RSA.Create()){
@@ -183,6 +184,7 @@ sealed partial class Session : IDisposable {
             DateTime until;bool allowed;
             lock(gate)allowed=!stopped&&cookies.TryGetValue(token,out until)&&until>DateTime.UtcNow;
             if(!allowed){Send(stream,"200 OK",Form(Login));return;}
+            if(drive!=null && (req[1]=="/downloads"||downloadsOnly&&req[1]=="/")){Downloads(stream,req[1]=="/");return;}
             if(drive!=null){Browse(stream,req[1]);return;}
             if(req[1]=="/"){
                 var body=new StringBuilder("<h1>Shared files</h1><p>Read only · Tap a file to download</p>");
@@ -207,92 +209,29 @@ sealed partial class Session : IDisposable {
     public void Dispose(){stopped=true;listener.Stop();Revoke();foreach(var file in pinned)file.Dispose();cert.Dispose();}
 }
 
-sealed class ShareWindow : Form {
+sealed partial class ShareWindow : Form {
     readonly ComboBox addresses=new ComboBox();
     readonly CheckedListBox list=new CheckedListBox();
     readonly List<string> files=new List<string>();
-    readonly TextBox link=new TextBox(),finger=new TextBox();
+    readonly TextBox link=new TextBox();
     readonly Label status=new Label();
     readonly Button start=new Button(),reset=new Button(),forget=new Button();
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
     Session session;
-    readonly CheckBox whole=new CheckBox(),inbox=new CheckBox();
+    readonly CheckBox inbox=new CheckBox();
     readonly PictureBox qr=new PictureBox();
     static bool Private(IPAddress ip){
         byte[] a=ip.GetAddressBytes();
         return a.Length==4&&(a[0]==10||a[0]==192&&a[1]==168||a[0]==172&&a[1]>=16&&a[1]<32);
     }
-    void Add(Control c,int x,int y,int w,int h,string text){
-        c.SetBounds(x,y,w,h);c.Text=text;c.ForeColor=Color.White;c.BackColor=Color.FromArgb(36,39,43);
-        Controls.Add(c);
-    }
-    ShareWindow(string directory){
-        Text="DriveX   /   Wi-Fi sharing";Font=new Font("Segoe UI",10);
-        ClientSize=new Size(880,594);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
-        BackColor=Color.FromArgb(36,39,43);StartPosition=FormStartPosition.CenterScreen;
-        Add(new Label(),20,18,540,28,"1     Choose your PC's private Wi-Fi address and select files or the full drive.");
-        Add(addresses,20,48,540,30,"");addresses.DropDownStyle=ComboBoxStyle.DropDownList;
-        foreach(var card in NetworkInterface.GetAllNetworkInterfaces()){
-            if(card.OperationalStatus!=OperationalStatus.Up)continue;
-            foreach(var a in card.GetIPProperties().UnicastAddresses)
-                if(Private(a.Address))addresses.Items.Add(a.Address);
-        }
-        if(addresses.Items.Count>0)addresses.SelectedIndex=0;
-        Add(whole,20,80,280,30,"Share full external drive");Add(inbox,304,80,270,30,"Allow Android uploads");
-        inbox.Enabled=false;
-        whole.CheckedChanged+=delegate{inbox.Enabled=whole.Checked;list.Enabled=!whole.Checked;if(!whole.Checked)inbox.Checked=false;};
-        Add(list,20,114,540,126,"");
-        Add(qr,580,60,280,280,"");qr.SizeMode=PictureBoxSizeMode.Zoom;
-        Add(new Label(),580,355,278,160,"Scan from DriveX Android to verify the PC automatically. Enter the one-time code separately.\n\nFor browser access use your camera. Verify the certificate before pairing.");list.CheckOnClick=true;list.HorizontalScrollbar=true;
-        directory=Path.GetFullPath(directory);Usb.Require(directory);
-        foreach(string file in Directory.EnumerateFiles(directory)){
-            if((File.GetAttributes(file)&(FileAttributes.Hidden|FileAttributes.System|FileAttributes.ReparsePoint))!=0||
-                Path.GetExtension(file).Equals(".dxv",StringComparison.OrdinalIgnoreCase))continue;
-            list.Items.Add(Path.GetFileName(file));files.Add(file);
-        }
-        if(files.Count==0)list.Items.Add("No files here. Open a folder in DriveX first.");
-        Add(start,20,245,170,40,"Start sharing");Add(reset,205,245,170,40,"New code");Add(forget,390,245,170,40,"Revoke all");
-        foreach(var b in new[]{start,reset,forget})b.FlatStyle=FlatStyle.Flat;
-        start.BackColor=Color.FromArgb(23,91,159);reset.Enabled=forget.Enabled=false;
-        Add(new Label(),20,300,545,25,"2     On the same private Wi-Fi, open this URL in Chrome or Safari.");
-        Add(link,20,330,540,30,"Sharing off");link.ReadOnly=true;
-        Add(status,20,370,540,36,"Read only. Trust expires when sharing stops.");status.ForeColor=Color.LightSkyBlue;
-        Add(new Label(),20,414,540,65,"3     Check the self-signed certificate's SHA-256 fingerprint before entering the one-time code. If you cannot verify it, do not connect.");
-        finger.Multiline=true;finger.ReadOnly=true;Add(finger,20,478,540,56,"");
-        Add(new Label(),20,548,540,32,"Closing this window stops sharing. Downloads already saved remain.");
-        start.Click+=delegate{
-            if(session!=null){Stop();return;}
-            if(addresses.SelectedIndex<0||(!whole.Checked&&(files.Count==0||list.CheckedIndices.Count==0))){MessageBox.Show("Connect to private Wi-Fi and select at least one file.");return;}
-            var chosen=new List<string>();if(!whole.Checked)foreach(int i in list.CheckedIndices)chosen.Add(files[i]);
-            if(whole.Checked&&MessageBox.Show("Share visible files across "+Path.GetPathRoot(directory)+" including personal files and game folders with paired devices? Hidden, system, linked and .dxv files stay excluded."+(inbox.Checked?" Android uploads to DriveX Inbox are enabled.":""),"Confirm drive access",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
-            try{
-                session=new Session((IPAddress)addresses.SelectedItem,chosen.ToArray(),48173,whole.Checked?Path.GetPathRoot(directory):null,inbox.Checked);
-                qr.Image=PairImage.Make(session.Url+"#"+session.Fingerprint);whole.Enabled=inbox.Enabled=false;
-                link.Text=session.Url;finger.Text=session.Fingerprint;
-                start.Text="Stop sharing";reset.Enabled=forget.Enabled=true;list.Enabled=addresses.Enabled=false;
-                timer.Start();UpdateStatus();
-            }catch(Exception ex){Stop();MessageBox.Show(ex.Message,"Unable to start sharing");}
-        };
-        reset.Click+=delegate{session.NewCode();UpdateStatus();};
-        forget.Click+=delegate{session.Revoke();UpdateStatus();};
-        timer.Interval=1000;timer.Tick+=delegate{UpdateStatus();};
-        FormClosing+=delegate{Stop();};
-    }
-    void UpdateStatus(){if(session!=null)status.Text="OTP   "+session.Status+"       /       Paired sessions: "+session.Count;}
-    void Stop(){
-        if(qr.Image!=null){qr.Image.Dispose();qr.Image=null;}whole.Enabled=true;inbox.Enabled=whole.Checked;
-        timer.Stop();if(session!=null)session.Dispose();session=null;
-        link.Text="Sharing off";finger.Clear();status.Text="No active sessions";
-        start.Text="Start sharing";reset.Enabled=forget.Enabled=false;list.Enabled=!whole.Checked;addresses.Enabled=true;
-    }
-    static string Request(Session session,string method,string target,string data,string cookie){
+    static string Request(Session session,string method,string target,string data,string cookie,string uploadPath="sample/doc.txt"){
         Uri uri=new Uri(session.Url);
         using(var c=new TcpClient("127.0.0.1",uri.Port))
         using(var s=new SslStream(c.GetStream(),false,delegate(object sender,X509Certificate remote,X509Chain chain,SslPolicyErrors errors){
             using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(remote.GetRawCertData())).Replace("-","")==session.Fingerprint;
         })){
             s.AuthenticateAsClient("127.0.0.1",null,SslProtocols.Tls12,false);
-            var req=Encoding.ASCII.GetBytes(method+" "+target+" HTTP/1.1\r\nHost: "+uri.Authority+"\r\nOrigin: null\r\nX-DriveX-Path: "+Convert.ToBase64String(Encoding.UTF8.GetBytes("sample/doc.txt"))+"\r\nCookie: "+cookie+"\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "+data.Length+"\r\n\r\n"+data);
+            var req=Encoding.ASCII.GetBytes(method+" "+target+" HTTP/1.1\r\nHost: "+uri.Authority+"\r\nOrigin: null\r\nX-DriveX-Path: "+Convert.ToBase64String(Encoding.UTF8.GetBytes(uploadPath))+"\r\nCookie: "+cookie+"\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "+data.Length+"\r\n\r\n"+data);
             s.Write(req,0,req.Length);return new StreamReader(s).ReadToEnd();
         }
     }
@@ -335,7 +274,19 @@ sealed class ShareWindow : Form {
                     File.Delete(Path.Combine(folder,"doc.txt"));File.Delete(Path.Combine(folder,"doc (1).txt"));
                     Directory.Delete(folder);Directory.Delete(Path.Combine(root,"DriveX Inbox"));
                 }
-            }finally{File.Delete(Path.Combine(root,"read.txt"));File.Delete(Path.Combine(root,"private.dxv"));Directory.Delete(root);}
+                using(var s=new Session(IPAddress.Loopback,new string[0],0,root,true,true)){
+                    string html=Request(s,"GET","/","","");
+                    string key=html.Split(new[]{"name=key value='"},StringSplitOptions.None)[1].Substring(0,32);
+                    string pair=Request(s,"POST","/pair","key="+key+"&code="+s.NewCode(),"");
+                    string cookie=pair.Split(new[]{"Set-Cookie: "},StringSplitOptions.None)[1].Split(';')[0];
+                    if(Request(s,"GET","/","",cookie).Contains("read.txt"))return 21;
+                    if(!Request(s,"POST","/upload","abc",cookie,"Downloads/file.txt").Contains("201 Created"))return 22;
+                    if(!Request(s,"GET","/downloads","",cookie).Contains("0\tfile.txt"))return 23;
+                    if(!Request(s,"GET","/item/0","",cookie).Contains("abc"))return 24;
+                    if(!Request(s,"POST","/upload","abc",cookie,"notes/file.txt").Contains("403 Forbidden"))return 25;
+                    var downloads=Path.Combine(root,"DriveX Inbox","Downloads");
+                    File.Delete(Path.Combine(downloads,"file.txt"));Directory.Delete(downloads);Directory.Delete(Path.Combine(root,"DriveX Inbox"));
+                }            }finally{File.Delete(Path.Combine(root,"read.txt"));File.Delete(Path.Combine(root,"private.dxv"));Directory.Delete(root);}
             return 0;
         }finally{File.Delete(tmp);}
     }
@@ -357,6 +308,7 @@ sealed class ShareWindow : Form {
         }
     }
 }
+
 
 
 

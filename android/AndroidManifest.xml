@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.drivex.send" android:versionCode="1" android:versionName="0.5">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.drivex.send" android:versionCode="2" android:versionName="0.6">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.CAMERA"/>
@@ -10,3 +10,4 @@
   </activity>
  </application>
 </manifest>
+

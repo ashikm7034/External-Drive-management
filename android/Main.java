@@ -34,6 +34,7 @@ public class Main extends Activity {
     Camera camera;
     boolean scanning,busy;
     int count;
+    final Downloads downloads=new Downloads(this);
     int dp(int n){return (int)(n*getResources().getDisplayMetrics().density);}
     TextView label(LinearLayout box,String s,int size){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,dp(12),0,dp(8));box.addView(t);return t;
@@ -60,14 +61,15 @@ public class Main extends Activity {
     void home(){
         scanning=false;
         ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(22),dp(22),dp(22),dp(36));scroll.addView(box);setContentView(scroll);
+        box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(22),dp(22),dp(22),dp(36));scroll.addView(box);scroll.setFitsSystemWindows(true);setContentView(scroll);
         label(box,"DriveX",32).setTextColor(0xff87d4ff);
-        label(box,"On PC, enable full drive sharing and Android uploads. Scan only the QR displayed by your own PC.",15);
+        label(box,"Start Wi-Fi sharing on your PC. Choose Downloads only for links, or Full drive with uploads for files.",15);
         button(box,"Scan PC QR code",v->scan());
         status=label(box,url.isEmpty()?"Not connected":url+(cookie.isEmpty()?" • Enter code":" • Paired"),16);
         otp=new EditText(this);otp.setHint("Six-digit code");otp.setInputType(18);otp.setSaveEnabled(false);box.addView(otp);
         trust=new CheckBox(this);trust.setText("Trust for this session (up to 8 hours)");box.addView(trust);
         button(box,"Pair",v->pair());
+        downloads.show(box);
         label(box,"Send to DriveX Inbox",21);
         source=label(box,tree!=null?"Selected folder including subfolders":sharedText.isEmpty()?items.size()+" selected files":"Shared text as a .txt file",15);
         button(box,"Choose files",v->{if(!busy)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),2);});
@@ -82,6 +84,7 @@ public class Main extends Activity {
     protected void onActivityResult(int request,int result,Intent in){
         super.onActivityResult(request,result,in);
         if(result!=RESULT_OK||in==null)return;
+        if(request==8){if(in.getData()!=null)downloads.save(in.getData());return;}
         items.clear();sharedText="";tree=null;
         if(request==3)tree=in.getData();
         else{
@@ -150,11 +153,11 @@ public class Main extends Activity {
     }
     interface Work{String run() throws Exception;}
     void work(Work task){
-        if(busy)return;busy=true;status.setText("Working…");
+        if(busy)return;busy=true;getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);status.setText("Working…");
         new Thread(()->{
             String msg;
             try{msg=task.run();}catch(Exception e){msg="Stopped. "+e.getMessage();}
-            final String result=msg;runOnUiThread(()->{busy=false;status.setText(result);});
+            final String result=msg;runOnUiThread(()->{busy=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);status.setText(result);});
         }).start();
     }
     void pair(){
@@ -225,3 +228,4 @@ public class Main extends Activity {
         });
     }
 }
+

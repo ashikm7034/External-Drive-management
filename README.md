@@ -1,6 +1,6 @@
 # DriveX
 
-Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.5 for Windows 11 x64.
+Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.6 for Windows 11 x64.
 
 
 
@@ -10,7 +10,7 @@ Small, portable Windows file manager for an external drive. Native C++17, Win32,
 
 ## Quick start
 
-Run the unsigned DriveX-0.5.exe as a normal user. No installer, browser runtime, background service or startup task is required. It starts maximized on This PC. Only external USB storage volumes are listed. There is no fallback to internal drives. The label External HDD is highlighted. Check the drive letter before editing files. Click the address bar or press Ctrl+L, type a USB folder path and press Enter. Esc cancels. Right-click empty file space to create a folder, paste, refresh or sort. Click a missing shortcut to confirm creation of an ordinary, unencrypted folder. This PC shows USB drives and their available space. Click the active drive label to open its root.
+Run the unsigned DriveX-0.6.exe as a normal user. No installer, browser runtime, background service or startup task is required. It starts maximized on This PC. Only external USB storage volumes are listed. There is no fallback to internal drives. The label External HDD is highlighted. Check the drive letter before editing files. Click the address bar or press Ctrl+L, type a USB folder path and press Enter. Esc cancels. Right-click empty file space to create a folder, paste, refresh or sort. Click a missing shortcut to confirm creation of an ordinary, unencrypted folder. This PC shows USB drives and their available space. Click the active drive label to open its root.
 
 - Use New or right-click blank space. Ctrl+N creates an empty file. Ctrl+Shift+N creates a folder. Enter a name first. Existing names are never overwritten. A file extension alone does not generate an Office document.
 - Ctrl+click toggles an item. Shift+click or Shift+arrows selects a range. Ctrl+A selects all visible results. Ctrl+Shift+A clears them. Ctrl+I inverts. Home, End, PgUp and PgDn move the selection. Esc clears selection first.
@@ -30,9 +30,17 @@ On a trusted private Wi-Fi network, open the external drive in DriveX. Choose Wi
 
 For uploads check Allow Android uploads, then Start sharing. Only enable Private network access if Windows asks. No router port forwarding or public firewall access is required. Windows and phone must be able to reach each other on the LAN over TCP 48173. Check network isolation and firewall if the phone cannot connect.
 
+### Download manager
+
+Open the portable app with --wifi to show the sharing panel immediately. The server remains off until Start sharing. Downloads only is the default. After pairing, all paired users can read existing visible files directly inside DriveX Inbox\Downloads. Android can also add files there. Selected files mode does not support the manager. Full drive mode requires Allow Android uploads to write files.
+
+On Android, scan the QR, pair, paste a public direct HTTPS file link and choose Download to HDD. Keep the app in the foreground and on Wi-Fi. Android fetches the link and streams it to the PC. The source sees the phone network request. The PC receives the file and chosen name. Links requiring logins and ordinary web pages are unsupported. One transfer runs at a time, without background execution or resume. Links without a size use a temporary app-cache file on the phone, limited to 512 MiB. Other files have the normal 64 GiB upload limit. Cancellation takes effect between chunks.
+
+Use HDD downloads → Save & open to select a destination on the phone and open the saved copy in a compatible viewer. This leaves a copy at your chosen location. A failed save can leave a partial file there. Do not open untrusted content.
+
 ### Android 8 or later
 
-Install the locally signed DriveX-Android.apk. Scan the Windows QR in the app. The code contains the local URL and certificate SHA-256 fingerprint. The Android app checks this fingerprint before transmitting the OTP. Enter the six-digit code and tap Pair. Pick files or choose an Android folder and confirm Send to HDD. Keep the app open. The Android share sheet also accepts one or multiple content URIs and plain text. Source apps must grant read access and provide a file size. Android limits which directories can be selected. Folder transfer is a one-time recursive upload, not a live phone server. Empty folders are skipped. Transfers save under DriveX Inbox and retain subfolders. Duplicate names receive a numeric suffix. Uploads are limited to 64 GiB per file, free disk space and filesystem restrictions. Failure can leave a partial batch. Do not run untrusted uploads.
+Install the locally signed DriveX-Android-0.6.apk. Scan the Windows QR in the app. The code contains the local URL and certificate SHA-256 fingerprint. The Android app checks this fingerprint before transmitting the OTP. Enter the six-digit code and tap Pair. Pick files or choose an Android folder and confirm Send to HDD. Keep the app open. The Android share sheet also accepts one or multiple content URIs and plain text. Source apps must grant read access and provide a file size. Android limits which directories can be selected. Folder transfer is a one-time recursive upload, not a live phone server. Empty folders are skipped. Transfers save under DriveX Inbox and retain subfolders. Duplicate names receive a numeric suffix. Uploads are limited to 64 GiB per file, free disk space and filesystem restrictions. Failure can leave a partial batch. Do not run untrusted uploads.
 
 ### Browser access
 
@@ -54,7 +62,7 @@ Install Visual Studio Build Tools with Desktop development with C++ and a Window
 
 ~~~powershell
 .\build.cmd
-$p = Start-Process .\out\DriveX-0.5.exe -ArgumentList '--test' -Wait -PassThru
+$p = Start-Process .\out\DriveX-0.6.exe -ArgumentList '--test' -Wait -PassThru
 if ($p.ExitCode) { throw "Tests failed ($($p.ExitCode))" }
 ~~~
 
@@ -63,6 +71,7 @@ The build uses the static MSVC runtime. The test covers sorting, filtering, auth
 ## Contributing
 
 Keep the app local by default. Use sample data in issues and screenshots. Never commit binaries, personal paths, disk reports, credentials or user data. Build and run the tests before submitting changes. Test file operations on disposable data. Long paths, accessibility, scaling and disconnected drives need further testing. Open and rename work on one item at a time. There is no persistent undo history.
+
 
 
 

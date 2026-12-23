@@ -16,7 +16,23 @@ static class PairImage {
 }
 sealed partial class Session {
     readonly string drive;
-    readonly bool canUpload;
+    readonly bool canUpload,downloadsOnly;
+    string DownloadDir {get{return Path.Combine(drive,"DriveX Inbox","Downloads");}}
+    void Downloads(Stream stream,bool browser){
+        CheckDrive(drive);
+        var body=new StringBuilder(browser?"<h1>HDD downloads</h1>":"");
+        if(Directory.Exists(DownloadDir)){
+            CheckDrive(DownloadDir);
+            foreach(string file in Directory.EnumerateFiles(DownloadDir)){
+                if(!Visible(file))continue;
+                var id=Id(file);var name=Path.GetFileName(file);
+                body.Append(browser?"<a href='/item/"+id+"'>"+Html(name)+"</a>":id+"\t"+name+"\n");
+            }
+        }
+        if(browser){Send(stream,"200 OK",Form(body+"<form method=post action=/logout><button>Disconnect</button></form>"));return;}
+        var bytes=Encoding.UTF8.GetBytes(body.ToString());
+        Headers(stream,"200 OK","text/plain",bytes.Length,"");stream.Write(bytes,0,bytes.Length);
+    }
     readonly Dictionary<string,string> nodes=new Dictionary<string,string>();
     readonly Dictionary<string,string> ids=new Dictionary<string,string>();
     readonly object indexGate=new object();
@@ -48,6 +64,7 @@ sealed partial class Session {
                 }
             }
         }
+        if(downloadsOnly&&(Path.GetDirectoryName(file)!=DownloadDir||Directory.Exists(file)))throw new IOException();
         CheckDrive(file);
         for(string p=file;p!=drive;p=Path.GetDirectoryName(p))if(p==null||!Visible(p))throw new IOException();
         if(!Directory.Exists(file)){
@@ -90,6 +107,7 @@ sealed partial class Session {
         if(length<0||length>64L*1024*1024*1024)throw new IOException();
         string relative=Encoding.UTF8.GetString(Convert.FromBase64String(headers["X-DriveX-Path"]));
         string[] parts=relative.Split('/');
+        if(downloadsOnly&&(parts.Length!=2||parts[0]!="Downloads")){Send(stream,"403 Forbidden","Downloads only");return;}
         if(parts.Length>32)throw new IOException();
         foreach(var part in parts)Part(part);
         CheckDrive(drive);
@@ -120,3 +138,4 @@ sealed partial class Session {
         Send(stream,"201 Created","Saved to DriveX Inbox");
     }
 }
+
