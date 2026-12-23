@@ -30,6 +30,7 @@ void shortcut(int i){
 }
 void sidePanel(){
  nav(106,6,0xe7f8,L"This PC",page==pcPage);
+ if(drives.empty())return;
  nav(150,7,0xeda2,volumeName,!page&&path==root(),blue);
  rect(17,215,176,2,RGB(75,75,75));
  text(21,219,175,26,L"Folders   "+root(),13,muted,true);
@@ -69,7 +70,8 @@ void landing(){
  int x=244,w=W-x-32;
  text(x,116,w,44,L"This PC",26,fg,true);
  {
-  text(x,172,w,36,L"Devices and drives ("+to_wstring(volumes.size())+L")",16,fg,true);
+  text(x,172,w,36,L"External USB drives ("+to_wstring(volumes.size())+L")",16,fg,true);
+  if(volumes.empty()){text(x,235,w,36,L"Connect an external USB drive to get started.",18,muted);button(x,295,130,L"Refresh",4);return;}
   if(maxOffset()>0){
    driveOffset=std::min(driveOffset,maxOffset());
    button(x+w-144,170,66,L"Up",66);button(x+w-72,170,72,L"Down",67);
@@ -81,5 +83,6 @@ void landing(){
   }
  }
 }
+
 
 

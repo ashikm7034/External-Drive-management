@@ -9,3 +9,8 @@
 *.zip
 *.user
 *.log
+*.p12
+*.pass
+*.apk
+*.idsig
+*.keystore

@@ -73,11 +73,22 @@ std::unique_ptr<Result> result;
 S volumeName,fsName;
 ULONGLONG capacity=0,freeSpace=0;
 std::vector<S> drives;
+#include "external.h"
 void loadVolumes();
 void scan(){
  const auto ticket=++generation;
  if(worker.joinable())worker.join();
  loading=true;files.clear();view.clear();clearSelection();scroll=0;notice.clear();
+ discoverUSB();
+ if(!usbPath(root())){
+  past.clear();future.clear();clip.clear();tabs.clear();activeTab=0;page=9;
+  path=drives.empty()?L"":drives.front();
+  if(path.empty()){
+   volumeName=L"No USB drive";capacity=freeSpace=0;loading=false;loadVolumes();repaint();return;
+  }
+  tabs.push_back(path);
+ }
+ if(!usbPath(path)){path=root();tabs[activeTab]=path;}
  S p=path;
  worker=std::thread([p,ticket]{
   auto out=std::make_unique<Result>();
@@ -88,7 +99,7 @@ void scan(){
   }else{
    do{
     if(ticket!=generation)break;
-    if(wcscmp(d.cFileName,L".") && wcscmp(d.cFileName,L".."))
+    if(!(d.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&wcscmp(d.cFileName,L".") && wcscmp(d.cFileName,L".."))
      out->items.push_back({d.cFileName,d.dwFileAttributes,(ULONGLONG(d.nFileSizeHigh)<<32)|d.nFileSizeLow,
       (ULONGLONG(d.ftLastWriteTime.dwHighDateTime)<<32)|d.ftLastWriteTime.dwLowDateTime});
    }while(FindNextFileW(h,&d));
@@ -99,20 +110,14 @@ void scan(){
    std::lock_guard<std::mutex> guard(resultLock);result=std::move(out);PostMessageW(win,scanned,ticket,0);
   }
  });
- drives.clear(); DWORD mask=GetLogicalDrives();
- for(int i=0;i<26;i++)if(mask&(1UL<<i)){
-  S r=L"A:\\";r[0]=wchar_t('A'+i);UINT t=GetDriveTypeW(r.c_str());
-  if(t==DRIVE_FIXED||t==DRIVE_REMOVABLE)drives.push_back(r);
- }
- auto current=std::find(drives.begin(),drives.end(),root());
- if(current!=drives.end() && current-drives.begin()>=3)std::rotate(drives.begin(),current,current+1);
+
  wchar_t fs[64]{};
  volumeName=label(root());GetVolumeInformationW(root().c_str(),nullptr,0,nullptr,nullptr,nullptr,fs,64);fsName=fs;
  ULARGE_INTEGER total{},avail{};GetDiskFreeSpaceExW(root().c_str(),&avail,&total,nullptr);
  capacity=total.QuadPart;freeSpace=avail.QuadPart;if(page==9)loadVolumes();repaint();
 }
 void navigate(S p,bool record=true){
- if(p.empty())return;
+ if(p.empty()||!usbPath(p)){scan();return;}
  if(record && p!=path){past.push_back(path);future.clear();}
  path=p;
  if(tabs.empty())tabs.push_back(path);else tabs[activeTab]=path;
@@ -259,7 +264,7 @@ void content(){
   row(L"SMART and temperature are not monitored.");
   button(x,y+18,215,L"Refresh drive details",35,true);
  }else if(page==4){
-  row(L"DriveX     /     Desktop preview 0.4");
+  row(L"DriveX     /     Desktop preview 0.5");
   row(L"Wi-Fi sharing is opt-in. No telemetry or cloud sync.");
   row(L"Vault protection applies only to encrypted copies.");
   button(x,y+18,252,hidden?L"Hide hidden and system files":L"Show hidden and system files",36);
@@ -378,7 +383,7 @@ void toggle(){
  }repaint();
 }
 void shell(S p){
- if(PathIsDirectoryW(p.c_str())||PathMatchSpecW(p.c_str(),L"*.lnk;*.url;*.zip;*.cab;*.7z;*.rar;*.library-ms;*.search-ms;*.explorercommand;*.scf")){
+ if(!usbPath(p)||PathIsDirectoryW(p.c_str())||PathMatchSpecW(p.c_str(),L"*.lnk;*.url;*.zip;*.cab;*.7z;*.rar;*.library-ms;*.search-ms;*.explorercommand;*.scf")){
   message(L"Opening shortcuts or shell folders is disabled in DriveX.");return;
  }
  SHELLEXECUTEINFOW info{};info.cbSize=sizeof info;info.hwnd=win;info.fMask=SEE_MASK_INVOKEIDLIST|SEE_MASK_NOASYNC;
@@ -396,6 +401,7 @@ S resolveLocation(S input){
  if(first==S::npos)return {};
  input=input.substr(first,input.find_last_not_of(L" \t\"")-first+1);
  std::replace(input.begin(),input.end(),L'/',L'\\');
+ if(path.empty())return {};
  if(input.rfind(L"\\\\",0)==0)return {};
  if(input.size()==2 && input[1]==L':')input+=L"\\";
  if(input.front()==L'\\')input=root().substr(0,2)+input;
@@ -406,6 +412,7 @@ S resolveLocation(S input){
  if(!n||n>=MAX_PATH)return {};
  S resolved=buf;
  while(resolved.size()>3&&resolved.back()==L'\\')resolved.pop_back();
+ if(!usbPath(resolved))return {};
  UINT type=GetDriveTypeW(resolved.substr(0,3).c_str());
  if(type!=DRIVE_FIXED&&type!=DRIVE_REMOVABLE)return {};
  return PathIsDirectoryW(resolved.c_str())?resolved:S{};
@@ -417,7 +424,7 @@ void finishLocation(bool submit){
  SetFocus(win);
  if(!submit)return;
  if(p.empty()){
-  message(L"Enter an existing local folder path, such as G:\\ or C:\\Windows.");
+  message(L"Only folders on external USB storage are allowed.");
   editLocation();SetWindowTextW(address,buf);SendMessageW(address,EM_SETSEL,0,-1);
   return;
  }
@@ -432,6 +439,7 @@ void action(int id){
   repaint();return;
  }
 
+ if(drives.empty()){scan();return;}
  if(id==6){
   SetWindowTextW(search,L"");clearSelection();page=pcPage;
   if(page==pcPage)loadVolumes();repaint();return;
@@ -470,9 +478,9 @@ void action(int id){
  if(id==36){hidden=!hidden;arrange();return;}
  if(id==37){clip.clear();cutting=false;repaint();return;}
  if(id==27){
-  if(page&&!shareOpen()){message(L"Open the folder containing the files you want to share first.");return;}
+  if(page&&page!=pcPage&&!shareOpen()){message(L"Open This PC or an external folder first.");return;}
   if(shareOpen()){if(confirm(L"Stop sharing and disconnect all phones?"))stopSharing();}
-  else if(!launchSharing()){stopSharing();message(L"Cannot open Wi-Fi sharing.");}
+  else if(!usbPath(path)||!launchSharing()){stopSharing();message(L"Cannot open Wi-Fi sharing.");}
   repaint();return;
  }
  if(page && id>=20){message(L"Open a folder or drive first.");return;}
@@ -532,7 +540,7 @@ void keys(int k){
  }
  bool shift=GetKeyState(VK_SHIFT)<0;
  if(k==VK_ESCAPE){
-  if(!page&&marked)clearSelection();else{page=0;SetWindowTextW(search,L"");}
+  if(!page&&marked)clearSelection();else{page=drives.empty()?pcPage:0;SetWindowTextW(search,L"");}
   repaint();return;
  }
  if(k==VK_F5){action(4);return;}
@@ -569,7 +577,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  case WM_COMMAND:
   if((HWND)lp==address&&HIWORD(wp)==EN_KILLFOCUS){ShowWindow(address,SW_HIDE);repaint();return 0;}
   if((HWND)lp==search&&HIWORD(wp)==EN_CHANGE){
-   wchar_t buf[512]{};GetWindowTextW(search,buf,512);filter=buf;page=0;arrange();
+   wchar_t buf[512]{};GetWindowTextW(search,buf,512);filter=buf;page=drives.empty()?pcPage:0;arrange();
   }return 0;
  case scanned:{
   if(wp==generation){
@@ -605,7 +613,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
    AppendMenuW(menu,MF_STRING,4,L"Refresh\tF5");
    AppendMenuW(menu,MF_STRING,70,L"New tab\tCtrl+T");
    AppendMenuW(menu,MF_STRING,69,L"Go to folder\tCtrl+L");
-   if(!page||shareOpen())AppendMenuW(menu,MF_STRING,27,shareOpen()?L"Stop sharing":L"Wi-Fi share");
+   AppendMenuW(menu,MF_STRING,27,shareOpen()?L"Stop sharing":L"Wi-Fi share");
    POINT pt{x,y};ClientToScreen(h,&pt);
    int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,h,nullptr);
    DestroyMenu(menu);if(choice)action(choice);return 0;
@@ -632,7 +640,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
   if(!full && (wp==VK_LEFT||wp==VK_RIGHT||wp==VK_UP)){action(wp==VK_LEFT?1:wp==VK_RIGHT?2:3);return 0;}
   break;
  case WM_KEYDOWN:keys(int(wp));return 0;
- case WM_DEVICECHANGE:if(wp==0x8004||wp==0x8000){clip.clear();scan();}return 0;
+ case WM_DEVICECHANGE:if(wp==0x8004||wp==0x8000){clip.clear();stopSharing();past.clear();future.clear();tabs.clear();activeTab=0;path.clear();scan();}return 0;
  case WM_TIMER:if(wp==42&&!shareOpen()){stopSharing();repaint();}return 0;
  case WM_DESTROY:stopSharing();++generation;if(worker.joinable())worker.join();PostQuitMessage(0);return 0;
  }
@@ -654,17 +662,10 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
  search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,W-212,14,192,22,win,nullptr,app,nullptr);
  HFONT font=CreateFontW(-15,0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
  SendMessageW(address,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,0x1501,TRUE,(LPARAM)L"Search this folder");
- path=L"G:\\";
- DWORD mask=GetLogicalDrives();
- for(int i=0;i<26;i++)if(mask&(1UL<<i)){
-  S drive=L"A:\\";drive[0]=wchar_t(L'A'+i);
-  UINT type=GetDriveTypeW(drive.c_str());
-  if((type==DRIVE_FIXED||type==DRIVE_REMOVABLE)&&!_wcsnicmp(label(drive).c_str(),L"External HDD (",14)){path=drive;break;}
- }
- if(GetDriveTypeW(path.c_str())!=DRIVE_FIXED&&GetDriveTypeW(path.c_str())!=DRIVE_REMOVABLE)path=L"C:\\";
- DragAcceptFiles(win,TRUE);navigate(path,false);page=pcPage;loadVolumes();ShowWindow(win,SW_SHOWMAXIMIZED);UpdateWindow(win);
+ DragAcceptFiles(win,TRUE);page=pcPage;scan();ShowWindow(win,SW_SHOWMAXIMIZED);UpdateWindow(win);
  if(!wcscmp(args,L"--smoke")){
   if(!IsZoomed(win)||page!=pcPage){DestroyWindow(win);return 53;}
+  if(drives.empty()){DestroyWindow(win);return 0;}
   if(!launchSharing()){DestroyWindow(win);return 54;}
   if(WaitForSingleObject(shareProcess,1500)!=WAIT_TIMEOUT){DestroyWindow(win);return 55;}
   stopSharing();
@@ -675,10 +676,9 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
   if(!IsWindowVisible(address)){DestroyWindow(win);return 49;}
   SetWindowTextW(address,L"C:\\Windows");finishLocation(false);
   if(path!=before||IsWindowVisible(address)){DestroyWindow(win);return 50;}
-  wchar_t system[MAX_PATH]{};GetSystemDirectoryW(system,MAX_PATH);
-  action(69);SetWindowTextW(address,system);finishLocation(true);
-  if(path!=system||page!=0||IsWindowVisible(address)||!resolveLocation(L"\\\\server\\share").empty()){DestroyWindow(win);return 51;}
-  action(1);if(path!=before){DestroyWindow(win);return 52;}
+  if(!resolveLocation(L"C:\\Windows").empty()||!resolveLocation(L"D:\\").empty()||!resolveLocation(L"\\\\server\\share").empty()){DestroyWindow(win);return 51;}
+  action(69);SetWindowTextW(address,before.c_str());finishLocation(true);
+  if(path!=before||page!=0||IsWindowVisible(address)){DestroyWindow(win);return 52;}
   action(70);if(tabs.size()!=2){DestroyWindow(win);return 41;}
   action(82);if(tabs.size()!=1){DestroyWindow(win);return 42;}
   toggle();UpdateWindow(win);if(!full||IsWindowVisible(search)){DestroyWindow(win);return 43;}
@@ -703,6 +703,8 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
  }
  DeleteObject(font);OleUninitialize();return 0;
 }
+
+
 
 
 

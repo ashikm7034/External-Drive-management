@@ -1,6 +1,6 @@
 # DriveX
 
-Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.4 for Windows 11 x64.
+Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.5 for Windows 11 x64.
 
 
 
@@ -10,15 +10,15 @@ Small, portable Windows file manager for an external drive. Native C++17, Win32,
 
 ## Quick start
 
-Run the unsigned DriveX-0.4.exe as a normal user. No installer, browser runtime, background service or startup task is required. It starts maximized on This PC. The label External HDD is highlighted. Check the drive letter before editing files. Click the address bar or press Ctrl+L, type a local folder path and press Enter. Esc cancels. Right-click empty file space to create a folder, paste, refresh or sort. Click a missing shortcut to confirm creation of an ordinary, unencrypted folder. This PC shows local fixed and removable drives and their available space. Click the active drive label to open its root.
+Run the unsigned DriveX-0.5.exe as a normal user. No installer, browser runtime, background service or startup task is required. It starts maximized on This PC. Only external USB storage volumes are listed. There is no fallback to internal drives. The label External HDD is highlighted. Check the drive letter before editing files. Click the address bar or press Ctrl+L, type a USB folder path and press Enter. Esc cancels. Right-click empty file space to create a folder, paste, refresh or sort. Click a missing shortcut to confirm creation of an ordinary, unencrypted folder. This PC shows USB drives and their available space. Click the active drive label to open its root.
 
 - Use New or right-click blank space. Ctrl+N creates an empty file. Ctrl+Shift+N creates a folder. Enter a name first. Existing names are never overwritten. A file extension alone does not generate an Office document.
 - Ctrl+click toggles an item. Shift+click or Shift+arrows selects a range. Ctrl+A selects all visible results. Ctrl+Shift+A clears them. Ctrl+I inverts. Home, End, PgUp and PgDn move the selection. Esc clears selection first.
 - Multi-select supports copy, cut, paste, Copy to, Move to, Delete and drag-in. Ctrl+Shift+C explicitly copies full paths to the Windows clipboard after confirmation. Alt+Left, Right or Up navigates. Ctrl+Tab switches tabs.
 - Double-click or press Enter to open an item. Right-click for actions. Ctrl+F filters names in the current folder. F5 refreshes. Backspace goes back.
 - Use + or Ctrl+T to clone a tab and Ctrl+W to close it. Up to four depending on window width. Switching tabs resets navigation history.
-- Select one or more items and use Ctrl+C, Ctrl+X and Ctrl+V within DriveX. Drop multiple files or folders from Windows to copy them. Windows handles progress. Folder navigation and file selection use built-in DriveX controls. Opening a regular file can launch its associated Windows app. F2 opens a rename dialog for a new name in the same folder. Delete may permanently remove files, especially on external drives.
-- Backups makes a manual full folder copy. Choose a separate physical disk. There is no incremental backup, backup verification or automatic schedule.
+- Select one or more items and use Ctrl+C, Ctrl+X and Ctrl+V within DriveX. Drop files from USB storage to copy them. Internal drive paths, network paths and linked folders are excluded. Windows handles progress. Folder navigation and file selection use built-in DriveX controls. Opening a regular file can launch its associated Windows app. F2 opens a rename dialog for a new name in the same folder. Delete may permanently remove files, especially on external drives.
+- Backups makes a manual full folder copy. Choose a second external USB disk. There is no incremental backup, backup verification or automatic schedule.
 - Drive health shows capacity and file system with a shortcut to Windows properties. No SMART polling. Safe eject opens the Windows removal dialog. Confirm the correct device in Windows and wait for approval to unplug.
 - F11 opens Game Station. Browse fictional titles with arrow keys or mouse. Esc returns. This demo never scans games, launches them, or maintains a game catalog.
 
@@ -26,13 +26,19 @@ Run the unsigned DriveX-0.4.exe as a normal user. No installer, browser runtime,
 
 ## Phone sharing (experimental)
 
-Open a folder in DriveX, then choose Wi-Fi share. Select the PC address for your private network and check individual files. Press Start sharing only on a network you trust. Allow private networks only if prompted by Windows Firewall. No port forwarding. Open the displayed HTTPS URL from Android Chrome or iPhone Safari on that Wi-Fi.
+On a trusted private Wi-Fi network, open the external drive in DriveX. Choose Wi-Fi share, select your PC IPv4 address, and check individual files or enable Share full external drive. Full-drive mode offers read-only browsing of the entire selected USB volume, including ordinary personal photos and games. It excludes hidden, system, reparse points and .dxv files. Avoid sharing the entire drive with untrusted people. The default is off. Confirm your drive before starting.
 
-The server uses a temporary self-signed certificate. Browser warnings are expected. Compare its SHA-256 fingerprint with DriveX before proceeding. If you cannot inspect it or the browser refuses the connection, stop. Never install a root certificate or disable browser security. Physical phone compatibility has not been verified.
+For uploads check Allow Android uploads, then Start sharing. Only enable Private network access if Windows asks. No router port forwarding or public firewall access is required. Windows and phone must be able to reach each other on the LAN over TCP 48173. Check network isolation and firewall if the phone cannot connect.
 
-Enter the six-digit code once within three minutes. Five failed tries invalidate it. New code pairs another browser. Sessions last 15 minutes, or up to eight hours with Trust checked. Trust is a secure browser cookie and ends when sharing stops. Revoke all disconnects clients and clears codes. Access covers all checked files, read-only. Existing downloads stay on phones. No folder trees, encrypted .dxv files, uploads or remote game catalog.
+### Android 8 or later
 
-The optional .NET Framework 4.8 helper is embedded in the EXE and runs only while its window is open. It binds the selected private IPv4 address on TCP port 48173 only after Start. It holds selected files open read-only. Stop sharing before editing those files or ejecting. Do not share sensitive material with this experimental feature. Run out\DriveXShare.exe --test for the loopback HTTPS integration test.
+Install the locally signed DriveX-Android.apk. Scan the Windows QR in the app. The code contains the local URL and certificate SHA-256 fingerprint. The Android app checks this fingerprint before transmitting the OTP. Enter the six-digit code and tap Pair. Pick files or choose an Android folder and confirm Send to HDD. Keep the app open. The Android share sheet also accepts one or multiple content URIs and plain text. Source apps must grant read access and provide a file size. Android limits which directories can be selected. Folder transfer is a one-time recursive upload, not a live phone server. Empty folders are skipped. Transfers save under DriveX Inbox and retain subfolders. Duplicate names receive a numeric suffix. Uploads are limited to 64 GiB per file, free disk space and filesystem restrictions. Failure can leave a partial batch. Do not run untrusted uploads.
+
+### Browser access
+
+Scan with the phone camera or enter the shown HTTPS address. For a self-signed certificate check the SHA-256 fingerprint displayed in DriveX before entering a code. If the browser cannot show the certificate or refuses the connection, do not proceed. Never install a root certificate or disable browser security. Browser access is read-only.
+
+Each OTP expires after three minutes or five failures. Sessions last 15 minutes, or up to eight hours with Trust enabled. Closing the sharing window or stopping the server expires all sessions. Android also forgets the session when its process ends. Use New code to pair another device, Revoke all to reset access. Downloaded copies remain. The .NET Framework 4.8 helper is embedded in the EXE and only runs while its window is open. The helper uses the user temp directory. This is an experimental tool, not a security boundary. Windows files, app binaries and test data can reside on internal storage.
 
 ## Privacy and Vault limitations
 
@@ -44,11 +50,11 @@ DXV1 stores the four-byte version, a 16-byte random salt, 12-byte random nonce, 
 
 ## Build and verify
 
-Install Visual Studio Build Tools with Desktop development with C++ and a Windows SDK. Run from PowerShell at the project root.
+Install Visual Studio Build Tools with Desktop development with C++ and a Windows SDK. Run from PowerShell at the project root. Run .\dependencies.ps1 before build.cmd to restore QRCoder. For Android run .\dependencies.ps1 -Android and .\android\build.ps1 with Android SDK 36, Build Tools 36.0.0 and JDK 21. The local signing files under out/apk are private. Back them up outside Git. QRCoder and ZXing license texts are in licenses/. Run out\DriveXShare.exe --test for synthetic loopback HTTPS tests.
 
 ~~~powershell
 .\build.cmd
-$p = Start-Process .\out\DriveX-0.4.exe -ArgumentList '--test' -Wait -PassThru
+$p = Start-Process .\out\DriveX-0.5.exe -ArgumentList '--test' -Wait -PassThru
 if ($p.ExitCode) { throw "Tests failed ($($p.ExitCode))" }
 ~~~
 
@@ -57,6 +63,7 @@ The build uses the static MSVC runtime. The test covers sorting, filtering, auth
 ## Contributing
 
 Keep the app local by default. Use sample data in issues and screenshots. Never commit binaries, personal paths, disk reports, credentials or user data. Build and run the tests before submitting changes. Test file operations on disposable data. Long paths, accessibility, scaling and disconnected drives need further testing. Open and rename work on one item at a time. There is no persistent undo history.
+
 
 
 

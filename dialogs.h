@@ -25,7 +25,7 @@ void fillPicker(HWND h,Picker& p){
  WIN32_FIND_DATAW f{};HANDLE handle=FindFirstFileW(join(p.dir,L"*").c_str(),&f);
  if(handle!=INVALID_HANDLE_VALUE){
   do{
-   if(f.dwFileAttributes&(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM))continue;
+   if(f.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM))continue;
    S s=f.cFileName;if(s==L"."||s==L"..")continue;
    if(f.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)add(L"[Folder]   "+s,join(p.dir,s));
    else if(p.mode)add(s,join(p.dir,s));
@@ -59,6 +59,7 @@ INT_PTR CALLBACK pickerProc(HWND h,UINT m,WPARAM w,LPARAM lp){
  if(id==114&&(HIWORD(w)==LBN_DBLCLK||HIWORD(w)==LBN_SELCHANGE)){
   int i=int(SendDlgItemMessageW(h,114,LB_GETCURSEL,0,0));if(i<0||i>=int(p->entries.size()))return TRUE;
   S value=p->entries[i];
+  if(!usbPath(value))return TRUE;
   if(PathIsDirectoryW(value.c_str())){
    if(HIWORD(w)==LBN_DBLCLK){p->dir=value;fillPicker(h,*p);}
    return TRUE;
@@ -83,6 +84,8 @@ INT_PTR CALLBACK pickerProc(HWND h,UINT m,WPARAM w,LPARAM lp){
 S pickFolder(S title=L"Destination folder",int mode=0,S name=L""){
  Picker p{title,path,name,mode,{}};
  if(DialogBoxParamW(instance,MAKEINTRESOURCEW(mode==3?120:110),win,pickerProc,(LPARAM)&p)!=IDOK)return L"";
- return mode?join(p.dir,p.name):p.dir;
+ S target=mode?join(p.dir,p.name):p.dir;
+ return usbPath(target,mode>=2)?target:S{};
 }
+
 

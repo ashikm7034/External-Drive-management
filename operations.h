@@ -18,9 +18,9 @@ void newItem(bool folder){
 }
 void batchTransfer(Paths sources,S dst,bool move,bool fromClip=false){
  if(sources.empty()||dst.empty())return;
- if(!PathIsDirectoryW(dst.c_str())){message(L"Choose an existing destination folder.");return;}
+ if(!usbPath(dst)||!PathIsDirectoryW(dst.c_str())){message(L"Choose an existing destination folder.");return;}
  for(auto& src:sources){
-  if(src.empty()||!PathFileExistsW(src.c_str())||PathIsPrefixW(src.c_str(),dst.c_str())||
+  if(!usbPath(src)||src.empty()||!PathFileExistsW(src.c_str())||PathIsPrefixW(src.c_str(),dst.c_str())||
      (move&&!_wcsicmp(join(dst,PathFindFileNameW(src.c_str())).c_str(),src.c_str()))){
    message(L"Check the source and choose a different destination.\n"+src);return;
   }
@@ -35,6 +35,7 @@ void batchTransfer(Paths sources,S dst,bool move,bool fromClip=false){
  scan();
 }
 void deleteItems(Paths items){
+ for(auto& item:items)if(!usbPath(item))return;
  if(items.empty()||!confirm(L"Delete these items and their contents? This may be permanent on external drives.\n\n"+describe(items)))return;
  auto names=shellList(items);
  SHFILEOPSTRUCTW op{};op.hwnd=win;op.wFunc=FO_DELETE;op.pFrom=names.c_str();op.fFlags=FOF_ALLOWUNDO;
@@ -56,4 +57,5 @@ void copyPaths(const Paths& paths){
  }
  if(block){GlobalFree(block);message(L"Could not access the clipboard.");}
 }
+
 
