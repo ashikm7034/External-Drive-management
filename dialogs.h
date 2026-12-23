@@ -9,7 +9,12 @@ S field(HWND h,int id){
  wchar_t buf[MAX_PATH+1]{};GetDlgItemTextW(h,id,buf,MAX_PATH+1);return buf;
 }
 bool simpleName(const S& s){
- return !s.empty()&&s.size()<MAX_PATH&&s.back()!=L'.'&&s.back()!=L' '&&s.find_first_of(L"\\/:*?\"<>|")==S::npos;
+ S base=s.substr(0,s.find(L'.'));
+ while(!base.empty()&&base.back()==L' ')base.pop_back();
+ if(!base.empty()&&PathMatchSpecW(base.c_str(),L"CON;PRN;AUX;NUL;COM[1-9];LPT[1-9];CONIN$;CONOUT$"))return false;
+ if(base.size()==4&&base[3]>=L'1'&&base[3]<=L'9'&&(!_wcsnicmp(base.c_str(),L"COM",3)||!_wcsnicmp(base.c_str(),L"LPT",3)))return false;
+ for(auto c:s)if(c<32)return false;
+ return !s.empty()&&s.size()<=255&&s.back()!=L'.'&&s.back()!=L' '&&s.find_first_of(L"\\/:*?\"<>|")==S::npos;
 }
 void fillPicker(HWND h,Picker& p){
  SetDlgItemTextW(h,111,p.dir.c_str());SendDlgItemMessageW(h,114,LB_RESETCONTENT,0,0);p.entries.clear();
@@ -35,6 +40,12 @@ INT_PTR CALLBACK pickerProc(HWND h,UINT m,WPARAM w,LPARAM lp){
   SetDlgItemTextW(h,115,p->name.c_str());SendDlgItemMessageW(h,115,EM_SETLIMITTEXT,MAX_PATH-1,0);
   if(!p->mode)ShowWindow(GetDlgItem(h,115),SW_HIDE);
   if(p->mode!=3)fillPicker(h,*p);
+  else{
+   HWND edit=GetDlgItem(h,115);SetFocus(edit);
+   auto dot=p->name.find_last_of(L'.');
+   SendMessageW(edit,EM_SETSEL,0,dot==S::npos||dot==0?-1:LPARAM(dot));
+   return FALSE;
+  }
   return TRUE;
  }
  if(!p||m!=WM_COMMAND)return FALSE;
@@ -62,7 +73,7 @@ INT_PTR CALLBACK pickerProc(HWND h,UINT m,WPARAM w,LPARAM lp){
    if(i>=0&&i<int(p->entries.size()))p->dir=p->entries[i];
   }else{
    p->name=field(h,115);
-   if(!simpleName(p->name)){MessageBoxW(h,L"Enter a valid file or folder name.",L"DriveX",0);return TRUE;}
+   if(!simpleName(p->name)||join(p->dir,p->name).size()>=MAX_PATH){MessageBoxW(h,L"Enter a valid file or folder name.",L"DriveX",0);return TRUE;}
    if(p->mode==2&&p->title==L"Encrypted copy"&&_wcsicmp(PathFindExtensionW(p->name.c_str()),L".dxv"))p->name+=L".dxv";
   }
   EndDialog(h,IDOK);return TRUE;
@@ -74,3 +85,4 @@ S pickFolder(S title=L"Destination folder",int mode=0,S name=L""){
  if(DialogBoxParamW(instance,MAKEINTRESOURCEW(mode==3?120:110),win,pickerProc,(LPARAM)&p)!=IDOK)return L"";
  return mode?join(p.dir,p.name):p.dir;
 }
+

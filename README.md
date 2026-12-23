@@ -1,6 +1,6 @@
 # DriveX
 
-Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.3 for Windows 11 x64.
+Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.4 for Windows 11 x64.
 
 
 
@@ -10,11 +10,14 @@ Small, portable Windows file manager for an external drive. Native C++17, Win32,
 
 ## Quick start
 
-Run the unsigned DriveX-0.3.exe as a normal user. No installer, browser runtime, background service or startup task is required. It starts maximized on This PC. The label External HDD is highlighted. Check the drive letter before editing files. Click the address bar or press Ctrl+L, type a local folder path and press Enter. Esc cancels. Right-click empty file space to create a folder, paste, refresh or sort. Click a missing shortcut to confirm creation of an ordinary, unencrypted folder. This PC shows local fixed and removable drives and their available space. Click the active drive label to open its root.
+Run the unsigned DriveX-0.4.exe as a normal user. No installer, browser runtime, background service or startup task is required. It starts maximized on This PC. The label External HDD is highlighted. Check the drive letter before editing files. Click the address bar or press Ctrl+L, type a local folder path and press Enter. Esc cancels. Right-click empty file space to create a folder, paste, refresh or sort. Click a missing shortcut to confirm creation of an ordinary, unencrypted folder. This PC shows local fixed and removable drives and their available space. Click the active drive label to open its root.
 
+- Use New or right-click blank space. Ctrl+N creates an empty file. Ctrl+Shift+N creates a folder. Enter a name first. Existing names are never overwritten. A file extension alone does not generate an Office document.
+- Ctrl+click toggles an item. Shift+click or Shift+arrows selects a range. Ctrl+A selects all visible results. Ctrl+Shift+A clears them. Ctrl+I inverts. Home, End, PgUp and PgDn move the selection. Esc clears selection first.
+- Multi-select supports copy, cut, paste, Copy to, Move to, Delete and drag-in. Ctrl+Shift+C explicitly copies full paths to the Windows clipboard after confirmation. Alt+Left, Right or Up navigates. Ctrl+Tab switches tabs.
 - Double-click or press Enter to open an item. Right-click for actions. Ctrl+F filters names in the current folder. F5 refreshes. Backspace goes back.
 - Use + or Ctrl+T to clone a tab and Ctrl+W to close it. Up to four depending on window width. Switching tabs resets navigation history.
-- Select one item and use Ctrl+C, Ctrl+X and Ctrl+V within DriveX. Drop a single item from Windows Explorer to copy it. Windows handles progress. Folder navigation and file selection use built-in DriveX controls. Opening a regular file can launch its associated Windows app. F2 opens a rename dialog for a new name in the same folder. Delete may permanently remove files, especially on external drives.
+- Select one or more items and use Ctrl+C, Ctrl+X and Ctrl+V within DriveX. Drop multiple files or folders from Windows to copy them. Windows handles progress. Folder navigation and file selection use built-in DriveX controls. Opening a regular file can launch its associated Windows app. F2 opens a rename dialog for a new name in the same folder. Delete may permanently remove files, especially on external drives.
 - Backups makes a manual full folder copy. Choose a separate physical disk. There is no incremental backup, backup verification or automatic schedule.
 - Drive health shows capacity and file system with a shortcut to Windows properties. No SMART polling. Safe eject opens the Windows removal dialog. Confirm the correct device in Windows and wait for approval to unplug.
 - F11 opens Game Station. Browse fictional titles with arrow keys or mouse. Esc returns. This demo never scans games, launches them, or maintains a game catalog.
@@ -45,7 +48,7 @@ Install Visual Studio Build Tools with Desktop development with C++ and a Window
 
 ~~~powershell
 .\build.cmd
-$p = Start-Process .\out\DriveX-0.3.exe -ArgumentList '--test' -Wait -PassThru
+$p = Start-Process .\out\DriveX-0.4.exe -ArgumentList '--test' -Wait -PassThru
 if ($p.ExitCode) { throw "Tests failed ($($p.ExitCode))" }
 ~~~
 
@@ -53,6 +56,7 @@ The build uses the static MSVC runtime. The test covers sorting, filtering, auth
 
 ## Contributing
 
-Keep the app local by default. Use sample data in issues and screenshots. Never commit binaries, personal paths, disk reports, credentials or user data. Build and run the tests before submitting changes. Test file operations on disposable data. Long paths, accessibility, scaling and disconnected drives need further testing. File operations are single-selection. There is no persistent undo history.
+Keep the app local by default. Use sample data in issues and screenshots. Never commit binaries, personal paths, disk reports, credentials or user data. Build and run the tests before submitting changes. Test file operations on disposable data. Long paths, accessibility, scaling and disconnected drives need further testing. Open and rename work on one item at a time. There is no persistent undo history.
+
 
 

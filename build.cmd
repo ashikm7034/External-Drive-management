@@ -7,8 +7,9 @@ for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio
 if not exist out mkdir out
 "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /out:out\DriveXShare.exe Share.cs || exit /b 1
 rc /nologo /fo out\app.res app.rc || exit /b 1
-cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W4 /DUNICODE /D_UNICODE /DNOMINMAX /Fo:out\ /Fe:out\DriveX-0.3.exe main.cpp out\app.res user32.lib gdi32.lib shell32.lib shlwapi.lib comdlg32.lib bcrypt.lib dwmapi.lib ole32.lib advapi32.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W4 /DUNICODE /D_UNICODE /DNOMINMAX /Fo:out\ /Fe:out\DriveX-0.4.exe main.cpp out\app.res user32.lib gdi32.lib shell32.lib shlwapi.lib comdlg32.lib bcrypt.lib dwmapi.lib ole32.lib advapi32.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT
 exit /b %errorlevel%
+
 
 
 

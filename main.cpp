@@ -23,7 +23,7 @@ int W,H,sel=-1,scroll=0,hover=-1,page=0,sortCol=0,game=0;
 bool desc=false,loading=false,full=false,hidden=false;
 std::vector<S> tabs;
 int activeTab=0;
-S path,filter,clip,notice;
+S path,filter,notice;
 bool cutting=false;
 std::vector<S> past,future;
 struct Item {S name; DWORD attr; ULONGLONG size,stamp; bool dir()const{return attr&FILE_ATTRIBUTE_DIRECTORY;}};
@@ -46,8 +46,9 @@ S label(S r){
  return S(name[0]?name:L"Drive")+L" ("+r.substr(0,2)+L")";
 }
 void repaint(){InvalidateRect(win,nullptr,FALSE);}
+#include "selection.h"
 void arrange(){
- view.clear();scroll=0;sel=-1;
+ view.clear();scroll=0;clearSelection();
  for(int i=0;i<int(files.size());++i){
   auto& f=files[i];
   if((hidden || !(f.attr&(FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_HIDDEN))) &&
@@ -76,7 +77,7 @@ void loadVolumes();
 void scan(){
  const auto ticket=++generation;
  if(worker.joinable())worker.join();
- loading=true;files.clear();view.clear();sel=-1;scroll=0;notice.clear();
+ loading=true;files.clear();view.clear();clearSelection();scroll=0;notice.clear();
  S p=path;
  worker=std::thread([p,ticket]{
   auto out=std::make_unique<Result>();
@@ -121,18 +122,7 @@ void message(S msg){MessageBoxW(win,msg.c_str(),L"DriveX",MB_OK|MB_ICONINFORMATI
 bool confirm(S msg){return MessageBoxW(win,msg.c_str(),L"DriveX",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;}
 #include "dialogs.h"
 #include "sharing.h"
-void transfer(S src,S dst,bool move){
- if(src.empty()||dst.empty())return;
- if(!PathFileExistsW(src.c_str()) || PathIsPrefixW(src.c_str(),dst.c_str())){message(L"Choose a different destination or refresh the source.");return;}
- if(!confirm(S(move?L"Move":L"Copy")+L" this item?\n\n"+src+L"\n\nTo "+dst))return;
- src.push_back(0);dst.push_back(0);
- SHFILEOPSTRUCTW op{};op.hwnd=win;op.wFunc=move?FO_MOVE:FO_COPY;
- op.pFrom=src.c_str();op.pTo=dst.c_str();op.fFlags=FOF_RENAMEONCOLLISION|FOF_NOCONFIRMMKDIR;
- int status=SHFileOperationW(&op);
- if(status||op.fAnyOperationsAborted)message(L"Transfer incomplete. Check the destination.");
- else if(move){clip.clear();cutting=false;}
- scan();
-}
+#include "operations.h"
 static vault::Secret* secret;
 static bool sealing;
 INT_PTR CALLBACK password(HWND h,UINT m,WPARAM w,LPARAM){
@@ -269,13 +259,13 @@ void content(){
   row(L"SMART and temperature are not monitored.");
   button(x,y+18,215,L"Refresh drive details",35,true);
  }else if(page==4){
-  row(L"DriveX     /     Desktop preview 0.3");
+  row(L"DriveX     /     Desktop preview 0.4");
   row(L"Wi-Fi sharing is opt-in. No telemetry or cloud sync.");
   row(L"Vault protection applies only to encrypted copies.");
   button(x,y+18,252,hidden?L"Hide hidden and system files":L"Show hidden and system files",36);
  }else{
-  row(clip.empty()?L"No pending transfer.":(cutting?L"Ready to move: ":L"Ready to copy: ")+clip);
-  row(L"Select a file or folder, copy or cut, then paste in the destination.");
+  row(clip.empty()?L"No pending transfer.":(cutting?L"Ready to move: ":L"Ready to copy: ")+to_wstring(clip.size())+L" items");
+  row(L"Select files or folders, copy or cut, then paste in the destination.");
   row(L"Windows displays progress while copying.");
   if(!clip.empty())button(x,y+22,180,L"Clear selection",37);
  }
@@ -295,7 +285,7 @@ void list(){
  if(view.empty())text(x+20,168,end-x-40,40,loading?L"Reading folder…":!notice.empty()?notice:filter.empty()?L"This folder is empty":L"No matches",15,muted);
  for(int j=0;j<rows() && scroll+j<int(view.size());j++){
   int n=scroll+j,y=140+j*38;auto& f=files[view[n]];
-  if(n==sel||hover==1000+n)rect(x+4,y,end-x-12,36,n==sel?RGB(53,70,84):line,7);
+  if(selected(n)||hover==1000+n)rect(x+4,y,end-x-12,36,selected(n)?RGB(53,70,84):line,7);
   if(f.dir()){
    auto type=folderType(f.name);
    if(type)glyph(x+10,y+2,type->icon,type->color,20);
@@ -311,7 +301,12 @@ void list(){
  }
  int a=end+19;
  text(a,113,210,30,L"Details",16,fg,true);
- if(sel>=0){
+ if(marked>1){
+  text(a,175,215,42,to_wstring(marked)+L" selected",22,fg,true);
+  button(a,242,215,L"Copy to…",51,true);
+  button(a,288,215,L"Move to…",52);
+  button(a,334,215,L"Clear selection",63);
+ }else if(sel>=0){
   auto& f=files[view[sel]];
   bool games=f.dir()&&!_wcsicmp(f.name.c_str(),L"Games");
   if(f.dir()){
@@ -349,13 +344,14 @@ void draw(HDC target){
   if(hover==id)rect(x,51,w,36,line,7);
   glyph(x,53,icon);text(x+34,51,w-34,36,name,14);hit(x,51,w,36,id);x+=w+5;
  };
- tool(20,L"New folder",0xe710,111);tool(21,L"Cut",0xe8c6,65);tool(22,L"Copy",0xe8c8,79);tool(23,L"Paste",0xe77f,80);
- tool(24,L"Rename",0xe8ac,96);tool(25,L"Delete",0xe74d,84);tool(26,L"Transfers",0xe8ab,105);
+ tool(28,L"New  ▾",0xe710,91);tool(21,L"Cut",0xe8c6,65);tool(22,L"Copy",0xe8c8,79);tool(23,L"Paste",0xe77f,80);
+ tool(24,L"Rename",0xe8ac,91);tool(25,L"Delete",0xe74d,84);tool(26,L"Transfers",0xe8ab,98);
  tool(27,shareOpen()?L"Stop share":L"Wi-Fi share",0xe701,115);
+ if(!page)tool(65,L"Select ▾",0xe762,98);
  int pos=W-42;
  glyph(pos,53,0xe710);hit(pos,52,32,32,70);
  for(int i=int(tabs.size())-1;i>=0;i--){
-  int width=std::min(158,(W-826)/int(tabs.size()));
+  int width=std::min(158,(W-918)/int(tabs.size()));
   pos-=width+2;
   rect(pos,53,width,35,i==activeTab&&!page?RGB(62,64,68):line,7);
   text(pos+9,53,width-32,35,tabs[i].size()==3?tabs[i]:PathFindFileNameW(tabs[i].c_str()),13);
@@ -365,7 +361,7 @@ void draw(HDC target){
  rect(0,95,210,H-127,RGB(27,27,27));rect(210,95,1,H-127,line);
  sidePanel(); if(page==pcPage)landing();else if(page)content();else list();
  rect(0,H-32,W,32,panel);rect(0,H-32,W,1,line);
- text(20,H-32,W-360,32,page==pcPage?to_wstring(volumes.size())+L" drives":to_wstring(view.size())+L" items"+(sel>=0?S(L"    |    1 selected"):L"")+(!clip.empty()?L"     •     Item ready to paste":L""),13,muted);
+ text(20,H-32,W-360,32,page==pcPage?to_wstring(volumes.size())+L" drives":to_wstring(view.size())+L" items"+(marked?L"    |    "+to_wstring(marked)+L" selected":L"")+(!clip.empty()?L"     •     Ready to paste":L""),13,muted);
  text(W-250,H-32,240,32,shareOpen()?L"Wi-Fi window open    |    F11 Games":L"Local only     |     F11   Game Station",13,muted);
 }
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
@@ -437,7 +433,7 @@ void action(int id){
  }
 
  if(id==6){
-  SetWindowTextW(search,L"");sel=-1;page=pcPage;
+  SetWindowTextW(search,L"");clearSelection();page=pcPage;
   if(page==pcPage)loadVolumes();repaint();return;
  }
  if(id==7){page=0;navigate(root());return;}
@@ -448,7 +444,7 @@ void action(int id){
  if(id==69){editLocation();return;}
  if(id>=70&&id<90){
   if(id==70){
-   if(tabs.size()>=4 || W-826<85*int(tabs.size()+1)){message(L"Expand the window or close a tab. Up to four folders can be open.");return;}
+   if(tabs.size()>=4 || W-918<85*int(tabs.size()+1)){message(L"Expand the window or close a tab. Up to four folders can be open.");return;}
    tabs.push_back(path);activeTab=int(tabs.size())-1;
   }else if(id>=81){
    int n=id-81;if(n>=int(tabs.size())||tabs.size()==1)return;
@@ -456,10 +452,10 @@ void action(int id){
   }else if(id-71<int(tabs.size()))activeTab=id-71;
   past.clear();future.clear();page=0;navigate(tabs[activeTab],false);return;
  }
- if(id>=1000){if(id-1000<int(view.size()))sel=id-1000;repaint();return;}
- if(id>=11&&id<=15){page=id-10;sel=-1;repaint();return;}
+ if(id>=1000){selectRow(id-1000,GetKeyState(VK_CONTROL)<0,GetKeyState(VK_SHIFT)<0);repaint();return;}
+ if(id>=11&&id<=15){page=id-10;clearSelection();repaint();return;}
  if(id>=100&&id<100+int(drives.size())){page=0;navigate(drives[id-100]);return;}
- if(id==26){page=6;sel=-1;repaint();return;}
+ if(id==26){page=6;clearSelection();repaint();return;}
  if(id==31||id==32){protect(id==31);return;}
  if(id==33){
   if(shareOpen()){message(L"Stop Wi-Fi sharing before ejecting.");return;}
@@ -469,7 +465,7 @@ void action(int id){
    message(L"Use Safely Remove Hardware in the Windows system tray.");
   return;
  }
- if(id==34){S src=pickFolder(L"Source folder");if(!src.empty())transfer(src,pickFolder(),false);return;}
+ if(id==34){S src=pickFolder(L"Source folder");if(!src.empty())batchTransfer({src},pickFolder(),false);return;}
  if(id==35){scan();return;}
  if(id==36){hidden=!hidden;arrange();return;}
  if(id==37){clip.clear();cutting=false;repaint();return;}
@@ -488,28 +484,42 @@ void action(int id){
 
 
  if(id>=40&&id<=42){desc=sortCol==id-40?!desc:false;sortCol=id-40;arrange();}
- if(id==20){
-  S name=join(path,L"New folder");
-  for(int i=2;PathFileExistsW(name.c_str())&&i<10000;i++)name=join(path,L"New folder ("+to_wstring(i)+L")");
-  if(!CreateDirectoryW(name.c_str(),nullptr))message(L"Could not create folder.");scan();
+ if(id==28||id==65){
+  HMENU menu=CreatePopupMenu();
+  if(id==28){
+   AppendMenuW(menu,MF_STRING,29,L"New file…\tCtrl+N");
+   AppendMenuW(menu,MF_STRING,20,L"New folder…\tCtrl+Shift+N");
+  }else{
+   AppendMenuW(menu,MF_STRING,62,L"Select all\tCtrl+A");
+   AppendMenuW(menu,MF_STRING,63,L"Select none\tCtrl+Shift+A");
+   AppendMenuW(menu,MF_STRING,64,L"Invert selection\tCtrl+I");
+  }
+  POINT pt{id==28?12:670,89};ClientToScreen(win,&pt);
+  int choice=TrackPopupMenu(menu,TPM_RETURNCMD,pt.x,pt.y,0,win,nullptr);
+  DestroyMenu(menu);if(choice)action(choice);return;
  }
- if(id==23){if(clip.empty())message(L"Use Copy or Cut in DriveX first.");else transfer(clip,path,cutting);}
+ if(id==62||id==64){selectGroup(id==64);return;}
+ if(id==63){clearSelection();return;}
+ if(id==20||id==29){newItem(id==20);return;}
+ if(id==23){
+  if(clip.empty())message(L"Use Copy or Cut in DriveX first.");else batchTransfer(clip,path,cutting,true);
+  return;
+ }
  if(sel<0)return;
+ if(id==51||id==52){auto items=selection();batchTransfer(items,pickFolder(),id==52);return;}
+ if(id==21||id==22){clip=selection();cutting=id==21;return;}
+ if(id==25){deleteItems(selection());return;}
+ if(id==53){copyPaths(selection());return;}
+ if(marked>1){if(id==50||id==24)message(L"Select one item to open or rename.");return;}
  auto src=chosen();
  if(id==50){
   if(files[view[sel]].dir())navigate(src);
   else if(confirm(L"Open with Windows? Only open files you trust.\n\n"+src))shell(src);
  }
- if(id==51)transfer(src,pickFolder(),false);
- if(id==21||id==22){clip=src;cutting=id==21;}
  if(id==24){
   S dst=pickFolder(L"Rename",3,PathFindFileNameW(src.c_str()));
   if(!dst.empty()&&!MoveFileW(src.c_str(),dst.c_str()))message(L"Rename failed. Choose a new name.");
   scan();
- }
- if(id==25 && confirm(L"Delete this item and any contents? This may be permanent on external drives.\n\n"+src)){
-  src.push_back(0);SHFILEOPSTRUCTW op{};op.hwnd=win;op.wFunc=FO_DELETE;op.pFrom=src.c_str();op.fFlags=FOF_ALLOWUNDO;
-  if(SHFileOperationW(&op))message(L"Deletion did not finish.");scan();
  }
 }
 void keys(int k){
@@ -520,19 +530,32 @@ void keys(int k){
   if(k==VK_LEFT||k==VK_RIGHT)game=(game+(k==VK_LEFT?4:1))%5;
   if(k==VK_RETURN)action(50);repaint();return;
  }
- if(k==VK_ESCAPE){page=0;SetWindowTextW(search,L"");repaint();return;}
- if(k==VK_F5)action(4);
- if(k==VK_BACK)action(1);
+ bool shift=GetKeyState(VK_SHIFT)<0;
+ if(k==VK_ESCAPE){
+  if(!page&&marked)clearSelection();else{page=0;SetWindowTextW(search,L"");}
+  repaint();return;
+ }
+ if(k==VK_F5){action(4);return;}
+ if(k==VK_BACK){action(1);return;}
+ if(ctrl&&k==VK_TAB){action(71+(activeTab+(shift?int(tabs.size())-1:1))%int(tabs.size()));return;}
+ if(ctrl&&k=='T'){action(70);return;}
+ if(ctrl&&k=='W'){if(tabs.size()>1)action(81+activeTab);return;}
  if(page)return;
  if(ctrl){
-  if(k=='T')action(70);
-  if(k=='W')action(81+activeTab);
+  if(k=='N')action(shift?20:29);
+  if(k=='A')action(shift?63:62);
+  if(k=='I')action(64);
   if(k=='F')SetFocus(search);
-  if(k=='C')action(22);if(k=='X')action(21);if(k=='V')action(23);
+  if(k=='C')action(shift?53:22);
+  if(k=='X')action(21);
+  if(k=='V')action(23);
+  return;
  }
  if(k==VK_DELETE)action(25);if(k==VK_F2)action(24);if(k==VK_RETURN)action(50);
- if(!view.empty() && (k==VK_UP||k==VK_DOWN)){
-  sel=std::clamp(sel+(k==VK_UP?-1:1),0,int(view.size())-1);
+ if(!view.empty()&&(k==VK_UP||k==VK_DOWN||k==VK_HOME||k==VK_END||k==VK_PRIOR||k==VK_NEXT)){
+  int offset=k==VK_PRIOR?-rows():k==VK_NEXT?rows():k==VK_UP?-1:1;
+  int n=k==VK_HOME?0:k==VK_END?int(view.size())-1:std::clamp(sel+offset,0,int(view.size())-1);
+  selectRow(n,false,shift);
   scroll=std::clamp(scroll,std::max(0,sel-rows()+1),sel);repaint();
  }
 }
@@ -561,13 +584,17 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
   draw(mem);BitBlt(ctx,0,0,W,H,mem,0,0,SRCCOPY);SelectObject(mem,old);DeleteObject(bmp);DeleteDC(mem);EndPaint(h,&ps);return 0;
  }
  case WM_MOUSEMOVE:{int id=at(x,y);if(id!=hover){hover=id;repaint();}return 0;}
- case WM_LBUTTONDOWN:SetFocus(h);action(at(x,y));return 0;
+ case WM_LBUTTONDOWN:SetFocus(h);if(!full&&!page&&at(x,y)<0&&x>210&&y>95){clearSelection();repaint();}action(at(x,y));return 0;
  case WM_LBUTTONDBLCLK:if(at(x,y)>=1000)action(50);return 0;
  case WM_RBUTTONUP:
   if(!full&&at(x,y)<0&&x>210&&y>95&&y<H-32&&(!page||page==pcPage)){
-   SetFocus(h);sel=-1;repaint();HMENU menu=CreatePopupMenu();
+   SetFocus(h);repaint();HMENU menu=CreatePopupMenu();
    if(!page){
-    AppendMenuW(menu,MF_STRING,20,L"New folder");
+    AppendMenuW(menu,MF_STRING,29,L"New file…\tCtrl+N");
+    AppendMenuW(menu,MF_STRING,20,L"New folder…\tCtrl+Shift+N");
+    AppendMenuW(menu,MF_STRING,62,L"Select all\tCtrl+A");
+    AppendMenuW(menu,MF_STRING,63,L"Select none");
+    AppendMenuW(menu,MF_STRING,64,L"Invert selection");
     AppendMenuW(menu,clip.empty()?MF_GRAYED:MF_STRING,23,L"Paste\tCtrl+V");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     AppendMenuW(menu,MF_STRING,40,L"Sort by name");
@@ -584,18 +611,26 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
    DestroyMenu(menu);if(choice)action(choice);return 0;
   }
   if(!full&&!page && at(x,y)>=1000){
-   action(at(x,y));HMENU menu=CreatePopupMenu();
-   for(auto pair:std::vector<std::pair<int,S>>{{50,L"Open"},{51,L"Copy to…"},{22,L"Copy"},{21,L"Cut"},{24,L"Rename"},{25,L"Delete"}})AppendMenuW(menu,MF_STRING,pair.first,pair.second.c_str());
+   SetFocus(h);if(!selected(at(x,y)-1000))selectRow(at(x,y)-1000);repaint();HMENU menu=CreatePopupMenu();
+   for(auto pair:std::vector<std::pair<int,S>>{{50,L"Open"},{51,L"Copy to…"},{52,L"Move to…"},{53,L"Copy path"},{62,L"Select all"},{22,L"Copy"},{21,L"Cut"},{24,L"Rename"},{25,L"Delete"}})AppendMenuW(menu,marked>1&&(pair.first==50||pair.first==24)?MF_GRAYED:MF_STRING,pair.first,pair.second.c_str());
    POINT p{x,y};ClientToScreen(h,&p);int id=TrackPopupMenu(menu,TPM_RETURNCMD,p.x,p.y,0,h,nullptr);DestroyMenu(menu);if(id)action(id);
   }return 0;
  case WM_DROPFILES:{
-  HDROP drop=(HDROP)wp;wchar_t src[MAX_PATH]{};
-  bool one=DragQueryFileW(drop,0xffffffff,nullptr,0)==1&&DragQueryFileW(drop,0,nullptr,0)<MAX_PATH;
-  if(one)DragQueryFileW(drop,0,src,MAX_PATH);DragFinish(drop);
-  if(page||full||!one)message(L"Drop a single file or folder into the Files view.");
-  else transfer(src,path,false);return 0;
+  HDROP drop=(HDROP)wp;Paths items;
+  UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);
+  for(UINT i=0;i<count;i++){
+   wchar_t src[MAX_PATH]{};
+   if(DragQueryFileW(drop,i,nullptr,0)>=MAX_PATH||!DragQueryFileW(drop,i,src,MAX_PATH)){items.clear();break;}
+   items.emplace_back(src);
+  }
+  DragFinish(drop);
+  if(page||full||items.empty())message(L"Drop files or folders with supported paths into the Files view.");
+  else batchTransfer(items,path,false);return 0;
  }
  case WM_MOUSEWHEEL:if(page==pcPage){action(GET_WHEEL_DELTA_WPARAM(wp)>0?66:67);return 0;}scroll=std::clamp(scroll-GET_WHEEL_DELTA_WPARAM(wp)/40,0,std::max(0,int(view.size())-rows()));repaint();return 0;
+ case WM_SYSKEYDOWN:
+  if(!full && (wp==VK_LEFT||wp==VK_RIGHT||wp==VK_UP)){action(wp==VK_LEFT?1:wp==VK_RIGHT?2:3);return 0;}
+  break;
  case WM_KEYDOWN:keys(int(wp));return 0;
  case WM_DEVICECHANGE:if(wp==0x8004||wp==0x8000){clip.clear();scan();}return 0;
  case WM_TIMER:if(wp==42&&!shareOpen()){stopSharing();repaint();}return 0;
@@ -660,6 +695,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
    if(msg.wParam==VK_TAB){SetFocus(search);continue;}
    if(msg.wParam==VK_F11){finishLocation(false);toggle();continue;}
   }
+  if(msg.hwnd==search&&msg.message==WM_KEYDOWN&&msg.wParam=='A'&&GetKeyState(VK_CONTROL)<0){SendMessageW(search,EM_SETSEL,0,-1);continue;}
   if(msg.hwnd==search&&msg.message==WM_KEYDOWN&&(msg.wParam==VK_ESCAPE||msg.wParam==VK_RETURN||msg.wParam==VK_F11)){
    SetFocus(win);if(msg.wParam!=VK_RETURN)keys(int(msg.wParam));continue;
   }
@@ -667,6 +703,8 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
  }
  DeleteObject(font);OleUninitialize();return 0;
 }
+
+
 
 
 
