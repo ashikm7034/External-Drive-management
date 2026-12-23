@@ -1,12 +1,16 @@
 # DriveX
 
-Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.1 for Windows 11 x64.
+Small, portable Windows file manager for an external drive. Native C++17, Win32, GDI and Windows CNG. MIT licensed. Preview 0.2 for Windows 11 x64.
+
+![Home sample](docs/home.png)
+
+![This PC sample](docs/this-pc.png)
 
 ![Files view with fictional entries](docs/files.png)
 
 ## Quick start
 
-Run the unsigned DriveX.exe as a normal user. No installer, browser runtime, background service or startup task is required. It opens G: if present as a local drive, otherwise C:. Check the volume label before modifying files. Click the address bar to pick a folder or another drive. Home opens the current drive root.
+Run the unsigned DriveX.exe as a normal user. No installer, browser runtime, background service or startup task is required. It opens G: if present as a local drive, otherwise C:. Check the volume label before modifying files. Click the address bar to pick a folder or another drive. Home shows six quick folders on the selected drive. Click a missing shortcut to confirm creation of an ordinary, unencrypted folder. This PC shows local fixed and removable drives and their available space. Click the active drive label to open its root.
 
 - Double-click or press Enter to open an item. Right-click for actions. Ctrl+F filters names in the current folder. F5 refreshes. Backspace goes back.
 - Use + or Ctrl+T to clone a tab and Ctrl+W to close it. Up to four depending on window width. Switching tabs resets navigation history.
@@ -40,3 +44,4 @@ The build uses the static MSVC runtime. The test covers sorting, filtering, auth
 ## Contributing
 
 Keep the app local by default. Use sample data in issues and screenshots. Never commit binaries, personal paths, disk reports, credentials or user data. Build and run the tests before submitting changes. Test file operations on disposable data. Long paths, accessibility, scaling and disconnected drives need further testing. File operations are single-selection. There is no persistent undo history.
+

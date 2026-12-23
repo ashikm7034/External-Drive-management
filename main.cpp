@@ -72,6 +72,7 @@ std::unique_ptr<Result> result;
 S volumeName,fsName;
 ULONGLONG capacity=0,freeSpace=0;
 std::vector<S> drives;
+void loadVolumes();
 void scan(){
  const auto ticket=++generation;
  if(worker.joinable())worker.join();
@@ -107,7 +108,7 @@ void scan(){
  wchar_t fs[64]{};
  volumeName=label(root());GetVolumeInformationW(root().c_str(),nullptr,0,nullptr,nullptr,nullptr,fs,64);fsName=fs;
  ULARGE_INTEGER total{},avail{};GetDiskFreeSpaceExW(root().c_str(),&avail,&total,nullptr);
- capacity=total.QuadPart;freeSpace=avail.QuadPart;repaint();
+ capacity=total.QuadPart;freeSpace=avail.QuadPart;if(page==9)loadVolumes();repaint();
 }
 void navigate(S p,bool record=true){
  if(p.empty())return;
@@ -201,10 +202,10 @@ void button(int x,int y,int w,S title,int id,bool primary=false){
  rect(x,y,w,36,primary?(hover==id?RGB(164,221,255):blue):(hover==id?RGB(68,68,68):RGB(47,47,47)),9);
  text(x+5,y,w-10,36,title,14,primary?bg:fg,true,true);hit(x,y,w,36,id);
 }
-void nav(int y,int id,wchar_t ch,S name,bool active=false){
+void nav(int y,int id,wchar_t ch,S name,bool active=false,COLORREF tint=fg){
  if(active||hover==id)rect(7,y,195,36,active?RGB(51,57,62):line,8);
  if(active)rect(7,y+8,3,20,blue,3);
- glyph(15,y+2,ch);text(54,y,144,36,name,15);hit(7,y,195,36,id);
+ glyph(15,y+2,ch,tint);text(54,y,144,36,name,15);hit(7,y,195,36,id);
 }
 void folderIcon(int x,int y,int n){
  rect(x,y,n/2,n/3,RGB(226,162,45),n/8);
@@ -286,7 +287,7 @@ void content(){
   row(L"SMART and temperature are not monitored.");
   button(x,y+18,215,L"Windows drive properties",35,true);
  }else if(page==4){
-  row(L"DriveX     /     Desktop preview 0.1");
+  row(L"DriveX     /     Desktop preview 0.2");
   row(L"Local session only. No telemetry, game scanning or cloud sync.");
   row(L"Vault protection applies only to encrypted copies.");
   button(x,y+18,252,hidden?L"Hide hidden and system files":L"Show hidden and system files",36);
@@ -337,6 +338,7 @@ void list(){
 }
 
 
+#include "navigation.h"
 void draw(HDC target){
  dc=target;SetBkMode(dc,TRANSPARENT);SelectObject(dc,GetStockObject(NULL_PEN));hits.clear();
  rect(0,0,W,H,bg);if(full){gameStation();return;}
@@ -345,7 +347,7 @@ void draw(HDC target){
  glyph(52,8,0xe72a,future.empty()?muted:fg);hit(52,8,32,32,2);
  glyph(95,8,0xe74a);hit(95,8,32,32,3);glyph(138,8,0xe72c);hit(138,8,32,32,4);
  rect(181,7,W-445,34,line,9);glyph(186,8,0xeda2,blue);
- text(225,7,W-495,34,L"This PC   ›   "+volumeName+(path.size()>3?L"   ›   "+path.substr(3):L""));
+ text(225,7,W-495,34,page==homePage?L"Home":page==pcPage?L"This PC":L"This PC   ›   "+volumeName+(path.size()>3?L"   ›   "+path.substr(3):L""));
  hit(181,7,W-445,34,69);rect(W-254,7,244,34,line,8);glyph(W-251,8,0xe721,muted);
  int x=12;
  auto tool=[&](int id,S name,wchar_t icon,int w){
@@ -366,22 +368,9 @@ void draw(HDC target){
   if(tabs.size()>1){text(pos+width-23,53,22,35,L"×",15,muted,false,true);hit(pos+width-23,53,22,35,81+i);}
  }
  rect(0,95,210,H-127,RGB(27,27,27));rect(210,95,1,H-127,line);
- nav(108,5,0xe80f,L"Home",false);
- int y=151;
- for(int i=0;i<int(drives.size()) && y<H-452;i++){
-  S r=drives[i];nav(y,100+i,0xeda2,r==root()?volumeName:r,r==root()&&!page);y+=38;
- }
- if(capacity){
-  rect(24,y+4,160,5,line,5);rect(24,y+4,int(160.0*(capacity-freeSpace)/capacity),5,blue,5);
-  text(24,y+12,174,26,formatSize(freeSpace)+L" free of "+formatSize(capacity),12,muted);
- }
- y+=49;rect(12,y,186,1,line);text(21,y+5,130,30,L"DriveX",14,muted,true);
- nav(y+39,10,0xe7fc,L"Game Station");nav(y+79,11,0xe72e,L"Private Vault",page==1);
- nav(y+119,12,0xe896,L"Backups",page==2);nav(y+159,13,0xe9d9,L"Drive health",page==3);
- nav(H-121,14,0xe713,L"Settings",page==4);nav(H-81,15,0xf847,L"Safe eject",page==5);
- if(page)content();else list();
+ sidePanel(); if(page==homePage||page==pcPage)landing();else if(page)content();else list();
  rect(0,H-32,W,32,panel);rect(0,H-32,W,1,line);
- text(20,H-32,W-360,32,to_wstring(view.size())+L" items"+(sel>=0?S(L"    |    1 selected"):L"")+(!clip.empty()?L"     •     Item ready to paste":L""),13,muted);
+ text(20,H-32,W-360,32,page==homePage?L"Quick access   |   "+volumeName:page==pcPage?to_wstring(volumes.size())+L" drives":to_wstring(view.size())+L" items"+(sel>=0?S(L"    |    1 selected"):L"")+(!clip.empty()?L"     •     Item ready to paste":L""),13,muted);
  text(W-250,H-32,240,32,L"Local only     |     F11   Game Station",13,muted);
 }
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
@@ -410,6 +399,16 @@ void action(int id){
   if(id==50)message(L"Demo only. No game will launch.");
   repaint();return;
  }
+
+ if(id==5||id==6){
+  SetWindowTextW(search,L"");sel=-1;page=id==5?homePage:pcPage;
+  if(page==pcPage)loadVolumes();repaint();return;
+ }
+ if(id==7){page=0;navigate(root());return;}
+ if(id>=55&&id<=60){shortcut(id-55);return;}
+ if(id==66||id==67){driveOffset=std::clamp(driveOffset+(id==66?-1:1),0,maxOffset());repaint();return;}
+ if(page && (id==1||id==3)){page=0;repaint();return;}
+ if(page && id==4){scan();return;}
  if(id==69){S p=pickFolder();if(!p.empty()){page=0;navigate(p);}return;}
  if(id>=70&&id<90){
   if(id==70){
@@ -437,13 +436,13 @@ void action(int id){
  if(id==35){shell(root(),true);return;}
  if(id==36){hidden=!hidden;arrange();return;}
  if(id==37){clip.clear();cutting=false;repaint();return;}
- if(page && id>=20 && id!=27){message(L"Return to Files using Home first.");return;}
+ if(page && id>=20 && id!=27){message(L"Open a folder or drive first.");return;}
  page=0;repaint();
  if(id==1&&!past.empty()){future.push_back(path);S p=past.back();past.pop_back();navigate(p,false);}
  if(id==2&&!future.empty()){past.push_back(path);S p=future.back();future.pop_back();navigate(p,false);}
  if(id==3 && path.size()>3){S p=path.substr(0,path.find_last_of(L'\\'));if(p.size()==2)p+=L"\\";navigate(p);}
  if(id==4)scan();
- if(id==5)navigate(root());
+
  if(id==27)shell(path);
  if(id>=40&&id<=42){desc=sortCol==id-40?!desc:false;sortCol=id-40;arrange();}
  if(id==20){
@@ -501,7 +500,7 @@ void keys(int k){
 LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);
  switch(m){
- case WM_GETMINMAXINFO:reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={960,720};return 0;
+ case WM_GETMINMAXINFO:reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={960,752};return 0;
  case WM_SIZE:
   if(wp!=SIZE_MINIMIZED){W=LOWORD(lp);H=HIWORD(lp);if(search)MoveWindow(search,W-212,14,192,22,TRUE);InvalidateRect(h,nullptr,FALSE);}return 0;
  case WM_CTLCOLOREDIT:SetBkColor((HDC)wp,line);SetTextColor((HDC)wp,fg);{static auto b=CreateSolidBrush(line);return (LRESULT)b;}
@@ -537,7 +536,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
   if(page||full||!one)message(L"Drop a single file or folder into the Files view.");
   else transfer(src,path,false);return 0;
  }
- case WM_MOUSEWHEEL:scroll=std::clamp(scroll-GET_WHEEL_DELTA_WPARAM(wp)/40,0,std::max(0,int(view.size())-rows()));repaint();return 0;
+ case WM_MOUSEWHEEL:if(page==pcPage){action(GET_WHEEL_DELTA_WPARAM(wp)>0?66:67);return 0;}scroll=std::clamp(scroll-GET_WHEEL_DELTA_WPARAM(wp)/40,0,std::max(0,int(view.size())-rows()));repaint();return 0;
  case WM_KEYDOWN:keys(int(wp));return 0;
  case WM_DEVICECHANGE:if(wp==0x8004||wp==0x8000){clip.clear();scan();}return 0;
  case WM_DESTROY:++generation;if(worker.joinable())worker.join();PostQuitMessage(0);return 0;
@@ -560,8 +559,11 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
  SendMessageW(search,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,0x1501,TRUE,(LPARAM)L"Search this folder");
  path=L"G:\\";
  if(GetDriveTypeW(path.c_str())!=DRIVE_FIXED&&GetDriveTypeW(path.c_str())!=DRIVE_REMOVABLE)path=L"C:\\";
- DragAcceptFiles(win,TRUE);navigate(path,false);ShowWindow(win,show);UpdateWindow(win);
+ DragAcceptFiles(win,TRUE);navigate(path,false);page=homePage;ShowWindow(win,show);UpdateWindow(win);
  if(!wcscmp(args,L"--smoke")){
+  action(6);UpdateWindow(win);if(page!=pcPage||volumes.empty()){DestroyWindow(win);return 46;}
+  action(5);UpdateWindow(win);if(page!=homePage){DestroyWindow(win);return 47;}
+  action(7);UpdateWindow(win);if(page||path!=root()){DestroyWindow(win);return 48;}
   action(70);if(tabs.size()!=2){DestroyWindow(win);return 41;}
   action(82);if(tabs.size()!=1){DestroyWindow(win);return 42;}
   toggle();UpdateWindow(win);if(!full||IsWindowVisible(search)){DestroyWindow(win);return 43;}
@@ -578,4 +580,5 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
  }
  DeleteObject(font);OleUninitialize();return 0;
 }
+
 
