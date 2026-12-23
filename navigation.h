@@ -1,6 +1,6 @@
 #pragma once
 
-constexpr int homePage=8, pcPage=9;
+constexpr int pcPage=9;
 struct Shortcut { const wchar_t* name; wchar_t icon; COLORREF color; };
 constexpr Shortcut shortcuts[]={
  {L"Images",0xeb9f,RGB(117,187,255)}, {L"Videos",0xe714,RGB(198,154,252)},
@@ -29,9 +29,8 @@ void shortcut(int i){
  page=0;navigate(p);
 }
 void sidePanel(){
- nav(100,5,0xe80f,L"Home",page==homePage);
- nav(136,6,0xe7f8,L"This PC",page==pcPage);
- nav(172,7,0xeda2,volumeName,!page&&path==root());
+ nav(106,6,0xe7f8,L"This PC",page==pcPage);
+ nav(150,7,0xeda2,volumeName,!page&&path==root(),blue);
  rect(17,215,176,2,RGB(75,75,75));
  text(21,219,175,26,L"Folders   "+root(),13,muted,true);
  for(int i=0;i<6;i++){
@@ -46,7 +45,11 @@ void sidePanel(){
  nav(y+3,14,0xe713,L"Settings",page==4);nav(y+39,15,0xf847,L"Safe eject",page==5);
 }
 void driveTile(int x,int y,int width,int id,const VolumeInfo& info){
- rect(x,y,width,98,hover==id?RGB(48,53,56):panel,12);
+ bool external=_wcsnicmp(info.name.c_str(),L"External HDD (",14)==0;
+ if(external){
+  rect(x,y,width,98,blue,12);
+  rect(x+2,y+2,width-4,94,hover==id?RGB(40,75,98):RGB(27,52,71),10);
+ }else rect(x,y,width,98,hover==id?RGB(48,53,56):panel,12);
  glyph(x+22,y+32,0xeda2,blue,30);
  int n=width-96;
  text(x+74,y+10,n,26,info.name,16,fg,true);
@@ -64,26 +67,8 @@ int driveRows(){return std::max(1,(H-258)/110);}
 int maxOffset(){return std::max(0,(int(volumes.size())+1)/2-driveRows());}
 void landing(){
  int x=244,w=W-x-32;
- bool home=page==homePage;
- text(x,116,w,44,home?L"Home":L"This PC",26,fg,true);
- if(home){
-  text(x,174,w,32,L"Quick access    /    "+volumeName,16,fg,true);
-  int cell=(w-24)/3;
-  for(int i=0;i<6;i++){
-   auto& s=shortcuts[i];
-   int left=x+(i%3)*(cell+12),top=220+(i/3)*96;
-   rect(left,top,cell,84,hover==55+i?line:panel,11);
-   folderIcon(left+17,top+21,46);
-   glyph(left+24,top+29,s.icon,RGB(73,55,24),19);
-   text(left+80,top+15,cell-88,28,s.name,16,fg,true);
-   text(left+80,top+42,cell-88,22,root()+s.name,13,muted);
-   hit(left,top,cell,84,55+i);
-  }
-  rect(x,430,w,1,line);
-  text(x,448,w-150,36,L"Current drive",16,fg,true);
-  button(x+w-120,448,120,L"This PC   →",6);
-  driveTile(x,500,w,7,{volumeName,capacity,freeSpace});
- }else{
+ text(x,116,w,44,L"This PC",26,fg,true);
+ {
   text(x,172,w,36,L"Devices and drives ("+to_wstring(volumes.size())+L")",16,fg,true);
   if(maxOffset()>0){
    driveOffset=std::min(driveOffset,maxOffset());
@@ -96,4 +81,5 @@ void landing(){
   }
  }
 }
+
 

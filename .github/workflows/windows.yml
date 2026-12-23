@@ -11,9 +11,12 @@ jobs:
       - name: Run tests
         shell: pwsh
         run: |
-          $p = Start-Process .\out\DriveX.exe -ArgumentList '--test' -Wait -PassThru
-          exit $p.ExitCode
+          $p = Start-Process .\out\DriveX-0.3.exe -ArgumentList '--test' -Wait -PassThru
+          if ($p.ExitCode) { exit $p.ExitCode }
+          $t = Start-Process .\out\DriveXShare.exe -ArgumentList '--test' -Wait -PassThru
+          exit $t.ExitCode
       - uses: actions/upload-artifact@v4
         with:
           name: DriveX-windows-x64
-          path: out/DriveX.exe
+          path: out/DriveX-0.3.exe
+

@@ -1,6 +1,8 @@
 #pragma once
 int tests(){
  try{
+  if(folderType(L"Projects")||!folderType(L"gAmEs"))return 19;
+  for(const auto& s:shortcuts)if(folderType(s.name)!=&s)return 21;
   files={{L"b10",0,12,1},{L"b2",0,11,2},{L"z",FILE_ATTRIBUTE_DIRECTORY,0,0},{L"a",FILE_ATTRIBUTE_HIDDEN,0,1}};
   arrange();if(view!=std::vector<int>{2,1,0})return 11;
   filter=L"B2";arrange();if(view!=std::vector<int>{1})return 12;
@@ -28,4 +30,5 @@ int tests(){
   return 0;
  }catch(...){return 20;}
 }
+
 

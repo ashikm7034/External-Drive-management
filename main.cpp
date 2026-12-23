@@ -17,7 +17,7 @@
 using S=std::wstring;
 using std::to_wstring;
 constexpr UINT scanned=WM_APP+1;
-HWND win,search;
+HWND win,search,address;
 HINSTANCE instance;
 int W,H,sel=-1,scroll=0,hover=-1,page=0,sortCol=0,game=0;
 bool desc=false,loading=false,full=false,hidden=false;
@@ -119,19 +119,8 @@ void navigate(S p,bool record=true){
 }
 void message(S msg){MessageBoxW(win,msg.c_str(),L"DriveX",MB_OK|MB_ICONINFORMATION);}
 bool confirm(S msg){return MessageBoxW(win,msg.c_str(),L"DriveX",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;}
-S pickFolder(){
- IFileOpenDialog* picker=nullptr;S value;
- if(SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker)))){
-  picker->SetOptions(FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT|FOS_PATHMUSTEXIST);
-  if(SUCCEEDED(picker->Show(win))){
-   IShellItem* item=nullptr;
-   if(SUCCEEDED(picker->GetResult(&item))){
-    PWSTR p=nullptr;if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&p))){value=p;CoTaskMemFree(p);}
-    item->Release();
-   }
-  }picker->Release();
- }return value;
-}
+#include "dialogs.h"
+#include "sharing.h"
 void transfer(S src,S dst,bool move){
  if(src.empty()||dst.empty())return;
  if(!PathFileExistsW(src.c_str()) || PathIsPrefixW(src.c_str(),dst.c_str())){message(L"Choose a different destination or refresh the source.");return;}
@@ -163,19 +152,12 @@ INT_PTR CALLBACK password(HWND h,UINT m,WPARAM w,LPARAM){
  if(m==WM_COMMAND && LOWORD(w)==IDCANCEL){EndDialog(h,IDCANCEL);return TRUE;}return FALSE;
 }
 void protect(bool seal){
- wchar_t in[MAX_PATH]{},out[MAX_PATH]{};
- OPENFILENAMEW of{};of.lStructSize=sizeof of;of.hwndOwner=win;of.nMaxFile=MAX_PATH;of.lpstrFile=in;
- of.lpstrInitialDir=path.c_str();of.lpstrFilter=seal?L"All files\0*.*\0":L"DriveX encrypted\0*.dxv\0";
- of.Flags=OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_FILEMUSTEXIST;
- if(!GetOpenFileNameW(&of))return;
- of.lpstrFile=out;of.lpstrFilter=seal?L"DriveX encrypted\0*.dxv\0":L"All files\0*.*\0";
- of.lpstrDefExt=seal?L"dxv":nullptr;of.lpstrTitle=seal?L"New encrypted copy — use a neutral name":L"Save unencrypted copy — include original extension";
- of.Flags=OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_PATHMUSTEXIST;
- if(!GetSaveFileNameW(&of))return;
+ S in=pickFolder(seal?L"Select a file to encrypt":L"Select an encrypted copy",1);if(in.empty())return;
+ S out=pickFolder(seal?L"Encrypted copy":L"Restore to a new file — include extension",2);if(out.empty())return;
  vault::Secret s;secret=&s;sealing=seal;
  int answer=int(DialogBoxW(instance,MAKEINTRESOURCEW(100),win,password));secret=nullptr;
  if(answer!=IDOK)return;
- try{vault::process(in,out,s,seal);message(seal?L"Encrypted copy saved. Original is unchanged. Test restore before relying on this copy.":L"Verified and restored. This new file is unencrypted.");}
+ try{vault::process(in.c_str(),out.c_str(),s,seal);message(seal?L"Encrypted copy saved. Original is unchanged. Test restore before relying on this copy.":L"Verified and restored. This new file is unencrypted.");}
  catch(...){message(L"Could not finish. Check password, file integrity, permissions, size (1 byte–64 MiB) and choose a new output name.");}
  scan();
 }
@@ -285,10 +267,10 @@ void content(){
   row(volumeName);row(L"File system     "+(fsName.empty()?L"Unavailable":fsName));
   row(L"Capacity         "+formatSize(capacity));row(L"Available        "+formatSize(freeSpace));
   row(L"SMART and temperature are not monitored.");
-  button(x,y+18,215,L"Windows drive properties",35,true);
+  button(x,y+18,215,L"Refresh drive details",35,true);
  }else if(page==4){
-  row(L"DriveX     /     Desktop preview 0.2");
-  row(L"Local session only. No telemetry, game scanning or cloud sync.");
+  row(L"DriveX     /     Desktop preview 0.3");
+  row(L"Wi-Fi sharing is opt-in. No telemetry or cloud sync.");
   row(L"Vault protection applies only to encrypted copies.");
   button(x,y+18,252,hidden?L"Hide hidden and system files":L"Show hidden and system files",36);
  }else{
@@ -297,6 +279,11 @@ void content(){
   row(L"Windows displays progress while copying.");
   if(!clip.empty())button(x,y+22,180,L"Clear selection",37);
  }
+}
+#include "navigation.h"
+const Shortcut* folderType(const S& name){
+ for(const auto& s:shortcuts)if(!_wcsicmp(s.name,name.c_str()))return &s;
+ return nullptr;
 }
 void list(){
  int end=W-255,mid=end-210,x=215;
@@ -309,7 +296,11 @@ void list(){
  for(int j=0;j<rows() && scroll+j<int(view.size());j++){
   int n=scroll+j,y=140+j*38;auto& f=files[view[n]];
   if(n==sel||hover==1000+n)rect(x+4,y,end-x-12,36,n==sel?RGB(53,70,84):line,7);
-  if(f.dir())folderIcon(x+15,y+9,22);else glyph(x+10,y+2,0xe8a5,muted);
+  if(f.dir()){
+   auto type=folderType(f.name);
+   if(type)glyph(x+10,y+2,type->icon,type->color,20);
+   else folderIcon(x+15,y+9,22);
+  }else glyph(x+10,y+2,0xe8a5,muted);
   text(x+48,y,mid-x-56,36,f.name);text(mid,y,115,36,dateStr(f.stamp),14,muted);
   if(!f.dir())text(end-86,y,79,36,formatSize(f.size),14,muted);
   hit(x,y,end-x,36,1000+n);
@@ -323,14 +314,18 @@ void list(){
  if(sel>=0){
   auto& f=files[view[sel]];
   bool games=f.dir()&&!_wcsicmp(f.name.c_str(),L"Games");
-  if(f.dir()){folderIcon(a+60,171,94);if(games)glyph(a+90,209,0xe7fc,bg,27);}else glyph(a+91,195,0xe8a5,blue,30);
+  if(f.dir()){
+   auto type=folderType(f.name);
+   if(type)text(a,167,214,100,S(1,type->icon),74,type->color,false,true,true);
+   else folderIcon(a+60,171,94);
+  }else glyph(a+91,195,0xe8a5,blue,30);
   text(a,282,215,38,f.name,20,fg,true);
   text(a,324,215,28,f.dir()?L"File folder":formatSize(f.size),15,muted);
   text(a,360,215,28,L"Modified    "+dateStr(f.stamp),14,muted);
   button(a,416,215,games?L"Game Station demo":L"Open",games?10:50,true);
   if(games)button(a,508,215,L"Open folder",50);button(a,462,215,L"Copy to…",51);
  }else{
-  folderIcon(a+60,171,94);text(a,288,213,32,volumeName,18,fg,true);
+  text(a,167,214,100,S(1,0xeda2),76,blue,false,true,true);text(a,288,213,32,volumeName,18,fg,true);
   text(a,330,215,26,fsName+L"    •    "+formatSize(capacity),15,muted);
   text(a,366,215,26,formatSize(freeSpace)+L" free",15,muted);
   button(a,416,215,L"Open Game Station",10,true);
@@ -338,7 +333,7 @@ void list(){
 }
 
 
-#include "navigation.h"
+
 void draw(HDC target){
  dc=target;SetBkMode(dc,TRANSPARENT);SelectObject(dc,GetStockObject(NULL_PEN));hits.clear();
  rect(0,0,W,H,bg);if(full){gameStation();return;}
@@ -347,7 +342,7 @@ void draw(HDC target){
  glyph(52,8,0xe72a,future.empty()?muted:fg);hit(52,8,32,32,2);
  glyph(95,8,0xe74a);hit(95,8,32,32,3);glyph(138,8,0xe72c);hit(138,8,32,32,4);
  rect(181,7,W-445,34,line,9);glyph(186,8,0xeda2,blue);
- text(225,7,W-495,34,page==homePage?L"Home":page==pcPage?L"This PC":L"This PC   ›   "+volumeName+(path.size()>3?L"   ›   "+path.substr(3):L""));
+ text(225,7,W-495,34,page==pcPage?L"This PC":L"This PC   ›   "+volumeName+(path.size()>3?L"   ›   "+path.substr(3):L""));
  hit(181,7,W-445,34,69);rect(W-254,7,244,34,line,8);glyph(W-251,8,0xe721,muted);
  int x=12;
  auto tool=[&](int id,S name,wchar_t icon,int w){
@@ -356,7 +351,7 @@ void draw(HDC target){
  };
  tool(20,L"New folder",0xe710,111);tool(21,L"Cut",0xe8c6,65);tool(22,L"Copy",0xe8c8,79);tool(23,L"Paste",0xe77f,80);
  tool(24,L"Rename",0xe8ac,96);tool(25,L"Delete",0xe74d,84);tool(26,L"Transfers",0xe8ab,105);
- tool(27,L"Explorer",0xe8a7,102);
+ tool(27,shareOpen()?L"Stop share":L"Wi-Fi share",0xe701,115);
  int pos=W-42;
  glyph(pos,53,0xe710);hit(pos,52,32,32,70);
  for(int i=int(tabs.size())-1;i>=0;i--){
@@ -368,10 +363,10 @@ void draw(HDC target){
   if(tabs.size()>1){text(pos+width-23,53,22,35,L"×",15,muted,false,true);hit(pos+width-23,53,22,35,81+i);}
  }
  rect(0,95,210,H-127,RGB(27,27,27));rect(210,95,1,H-127,line);
- sidePanel(); if(page==homePage||page==pcPage)landing();else if(page)content();else list();
+ sidePanel(); if(page==pcPage)landing();else if(page)content();else list();
  rect(0,H-32,W,32,panel);rect(0,H-32,W,1,line);
- text(20,H-32,W-360,32,page==homePage?L"Quick access   |   "+volumeName:page==pcPage?to_wstring(volumes.size())+L" drives":to_wstring(view.size())+L" items"+(sel>=0?S(L"    |    1 selected"):L"")+(!clip.empty()?L"     •     Item ready to paste":L""),13,muted);
- text(W-250,H-32,240,32,L"Local only     |     F11   Game Station",13,muted);
+ text(20,H-32,W-360,32,page==pcPage?to_wstring(volumes.size())+L" drives":to_wstring(view.size())+L" items"+(sel>=0?S(L"    |    1 selected"):L"")+(!clip.empty()?L"     •     Item ready to paste":L""),13,muted);
+ text(W-250,H-32,240,32,shareOpen()?L"Wi-Fi window open    |    F11 Games":L"Local only     |     F11   Game Station",13,muted);
 }
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
 void toggle(){
@@ -386,10 +381,51 @@ void toggle(){
   SetWindowPlacement(win,&placement);SetWindowPos(win,nullptr,0,0,0,0,SWP_NOSIZE|SWP_NOMOVE|SWP_FRAMECHANGED|SWP_NOZORDER);
  }repaint();
 }
-void shell(S p,bool prop=false){
+void shell(S p){
+ if(PathIsDirectoryW(p.c_str())||PathMatchSpecW(p.c_str(),L"*.lnk;*.url;*.zip;*.cab;*.7z;*.rar;*.library-ms;*.search-ms;*.explorercommand;*.scf")){
+  message(L"Opening shortcuts or shell folders is disabled in DriveX.");return;
+ }
  SHELLEXECUTEINFOW info{};info.cbSize=sizeof info;info.hwnd=win;info.fMask=SEE_MASK_INVOKEIDLIST|SEE_MASK_NOASYNC;
- info.lpFile=p.c_str();info.lpVerb=prop?L"properties":L"open";info.nShow=SW_SHOWNORMAL;
+ info.lpFile=p.c_str();info.lpVerb=L"open";info.nShow=SW_SHOWNORMAL;
  if(!ShellExecuteExW(&info))message(L"Windows could not open this item.");
+}
+void editLocation(){
+ SetWindowTextW(address,path.c_str());
+ ShowWindow(address,SW_SHOW);
+ SetFocus(address);
+ SendMessageW(address,EM_SETSEL,0,-1);
+}
+S resolveLocation(S input){
+ auto first=input.find_first_not_of(L" \t\"");
+ if(first==S::npos)return {};
+ input=input.substr(first,input.find_last_not_of(L" \t\"")-first+1);
+ std::replace(input.begin(),input.end(),L'/',L'\\');
+ if(input.rfind(L"\\\\",0)==0)return {};
+ if(input.size()==2 && input[1]==L':')input+=L"\\";
+ if(input.front()==L'\\')input=root().substr(0,2)+input;
+ else if(input.find(L':')==S::npos)input=join(path,input);
+ if(input.size()<3||input[1]!=L':'||input[2]!=L'\\'||input.find(L':',2)!=S::npos)return {};
+ wchar_t buf[MAX_PATH]{};
+ DWORD n=GetFullPathNameW(input.c_str(),MAX_PATH,buf,nullptr);
+ if(!n||n>=MAX_PATH)return {};
+ S resolved=buf;
+ while(resolved.size()>3&&resolved.back()==L'\\')resolved.pop_back();
+ UINT type=GetDriveTypeW(resolved.substr(0,3).c_str());
+ if(type!=DRIVE_FIXED&&type!=DRIVE_REMOVABLE)return {};
+ return PathIsDirectoryW(resolved.c_str())?resolved:S{};
+}
+void finishLocation(bool submit){
+ wchar_t buf[MAX_PATH+2]{};
+ GetWindowTextW(address,buf,MAX_PATH+2);
+ S p=submit?resolveLocation(buf):S{};
+ SetFocus(win);
+ if(!submit)return;
+ if(p.empty()){
+  message(L"Enter an existing local folder path, such as G:\\ or C:\\Windows.");
+  editLocation();SetWindowTextW(address,buf);SendMessageW(address,EM_SETSEL,0,-1);
+  return;
+ }
+ page=0;navigate(p);
 }
 void action(int id){
  if(id<0)return;
@@ -400,8 +436,8 @@ void action(int id){
   repaint();return;
  }
 
- if(id==5||id==6){
-  SetWindowTextW(search,L"");sel=-1;page=id==5?homePage:pcPage;
+ if(id==6){
+  SetWindowTextW(search,L"");sel=-1;page=pcPage;
   if(page==pcPage)loadVolumes();repaint();return;
  }
  if(id==7){page=0;navigate(root());return;}
@@ -409,7 +445,7 @@ void action(int id){
  if(id==66||id==67){driveOffset=std::clamp(driveOffset+(id==66?-1:1),0,maxOffset());repaint();return;}
  if(page && (id==1||id==3)){page=0;repaint();return;}
  if(page && id==4){scan();return;}
- if(id==69){S p=pickFolder();if(!p.empty()){page=0;navigate(p);}return;}
+ if(id==69){editLocation();return;}
  if(id>=70&&id<90){
   if(id==70){
    if(tabs.size()>=4 || W-826<85*int(tabs.size()+1)){message(L"Expand the window or close a tab. Up to four folders can be open.");return;}
@@ -426,24 +462,31 @@ void action(int id){
  if(id==26){page=6;sel=-1;repaint();return;}
  if(id==31||id==32){protect(id==31);return;}
  if(id==33){
+  if(shareOpen()){message(L"Stop Wi-Fi sharing before ejecting.");return;}
   wchar_t dir[MAX_PATH]{};GetSystemDirectoryW(dir,MAX_PATH);
   S exe=join(dir,L"rundll32.exe");
   if((INT_PTR)ShellExecuteW(win,L"open",exe.c_str(),L"shell32.dll,Control_RunDLL hotplug.dll",dir,SW_SHOW)<=32)
    message(L"Use Safely Remove Hardware in the Windows system tray.");
   return;
  }
- if(id==34){S src=pickFolder();if(!src.empty())transfer(src,pickFolder(),false);return;}
- if(id==35){shell(root(),true);return;}
+ if(id==34){S src=pickFolder(L"Source folder");if(!src.empty())transfer(src,pickFolder(),false);return;}
+ if(id==35){scan();return;}
  if(id==36){hidden=!hidden;arrange();return;}
  if(id==37){clip.clear();cutting=false;repaint();return;}
- if(page && id>=20 && id!=27){message(L"Open a folder or drive first.");return;}
+ if(id==27){
+  if(page&&!shareOpen()){message(L"Open the folder containing the files you want to share first.");return;}
+  if(shareOpen()){if(confirm(L"Stop sharing and disconnect all phones?"))stopSharing();}
+  else if(!launchSharing()){stopSharing();message(L"Cannot open Wi-Fi sharing.");}
+  repaint();return;
+ }
+ if(page && id>=20){message(L"Open a folder or drive first.");return;}
  page=0;repaint();
  if(id==1&&!past.empty()){future.push_back(path);S p=past.back();past.pop_back();navigate(p,false);}
  if(id==2&&!future.empty()){past.push_back(path);S p=future.back();future.pop_back();navigate(p,false);}
  if(id==3 && path.size()>3){S p=path.substr(0,path.find_last_of(L'\\'));if(p.size()==2)p+=L"\\";navigate(p);}
  if(id==4)scan();
 
- if(id==27)shell(path);
+
  if(id>=40&&id<=42){desc=sortCol==id-40?!desc:false;sortCol=id-40;arrange();}
  if(id==20){
   S name=join(path,L"New folder");
@@ -460,13 +503,9 @@ void action(int id){
  if(id==51)transfer(src,pickFolder(),false);
  if(id==21||id==22){clip=src;cutting=id==21;}
  if(id==24){
-  wchar_t dst[MAX_PATH]{};OPENFILENAMEW of{};of.lStructSize=sizeof of;of.hwndOwner=win;
-  of.lpstrTitle=L"Rename — choose a new name in this folder";of.lpstrInitialDir=path.c_str();
-  of.lpstrFile=dst;of.nMaxFile=MAX_PATH;of.Flags=OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
-  if(GetSaveFileNameW(&of)){
-   if(_wcsicmp(join(path,PathFindFileNameW(dst)).c_str(),dst)||!MoveFileW(src.c_str(),dst))message(L"Rename failed. Choose a new name in the same folder.");
-   scan();
-  }
+  S dst=pickFolder(L"Rename",3,PathFindFileNameW(src.c_str()));
+  if(!dst.empty()&&!MoveFileW(src.c_str(),dst.c_str()))message(L"Rename failed. Choose a new name.");
+  scan();
  }
  if(id==25 && confirm(L"Delete this item and any contents? This may be permanent on external drives.\n\n"+src)){
   src.push_back(0);SHFILEOPSTRUCTW op{};op.hwnd=win;op.wFunc=FO_DELETE;op.pFrom=src.c_str();op.fFlags=FOF_ALLOWUNDO;
@@ -502,9 +541,10 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  switch(m){
  case WM_GETMINMAXINFO:reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={960,752};return 0;
  case WM_SIZE:
-  if(wp!=SIZE_MINIMIZED){W=LOWORD(lp);H=HIWORD(lp);if(search)MoveWindow(search,W-212,14,192,22,TRUE);InvalidateRect(h,nullptr,FALSE);}return 0;
+  if(wp!=SIZE_MINIMIZED){W=LOWORD(lp);H=HIWORD(lp);if(address)MoveWindow(address,223,14,W-500,22,TRUE);if(search)MoveWindow(search,W-212,14,192,22,TRUE);InvalidateRect(h,nullptr,FALSE);}return 0;
  case WM_CTLCOLOREDIT:SetBkColor((HDC)wp,line);SetTextColor((HDC)wp,fg);{static auto b=CreateSolidBrush(line);return (LRESULT)b;}
  case WM_COMMAND:
+  if((HWND)lp==address&&HIWORD(wp)==EN_KILLFOCUS){ShowWindow(address,SW_HIDE);repaint();return 0;}
   if((HWND)lp==search&&HIWORD(wp)==EN_CHANGE){
    wchar_t buf[512]{};GetWindowTextW(search,buf,512);filter=buf;page=0;arrange();
   }return 0;
@@ -524,6 +564,25 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  case WM_LBUTTONDOWN:SetFocus(h);action(at(x,y));return 0;
  case WM_LBUTTONDBLCLK:if(at(x,y)>=1000)action(50);return 0;
  case WM_RBUTTONUP:
+  if(!full&&at(x,y)<0&&x>210&&y>95&&y<H-32&&(!page||page==pcPage)){
+   SetFocus(h);sel=-1;repaint();HMENU menu=CreatePopupMenu();
+   if(!page){
+    AppendMenuW(menu,MF_STRING,20,L"New folder");
+    AppendMenuW(menu,clip.empty()?MF_GRAYED:MF_STRING,23,L"Paste\tCtrl+V");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,MF_STRING,40,L"Sort by name");
+    AppendMenuW(menu,MF_STRING,41,L"Sort by date");
+    AppendMenuW(menu,MF_STRING,42,L"Sort by size");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+   }
+   AppendMenuW(menu,MF_STRING,4,L"Refresh\tF5");
+   AppendMenuW(menu,MF_STRING,70,L"New tab\tCtrl+T");
+   AppendMenuW(menu,MF_STRING,69,L"Go to folder\tCtrl+L");
+   if(!page||shareOpen())AppendMenuW(menu,MF_STRING,27,shareOpen()?L"Stop sharing":L"Wi-Fi share");
+   POINT pt{x,y};ClientToScreen(h,&pt);
+   int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,h,nullptr);
+   DestroyMenu(menu);if(choice)action(choice);return 0;
+  }
   if(!full&&!page && at(x,y)>=1000){
    action(at(x,y));HMENU menu=CreatePopupMenu();
    for(auto pair:std::vector<std::pair<int,S>>{{50,L"Open"},{51,L"Copy to…"},{22,L"Copy"},{21,L"Cut"},{24,L"Rename"},{25,L"Delete"}})AppendMenuW(menu,MF_STRING,pair.first,pair.second.c_str());
@@ -539,13 +598,14 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
  case WM_MOUSEWHEEL:if(page==pcPage){action(GET_WHEEL_DELTA_WPARAM(wp)>0?66:67);return 0;}scroll=std::clamp(scroll-GET_WHEEL_DELTA_WPARAM(wp)/40,0,std::max(0,int(view.size())-rows()));repaint();return 0;
  case WM_KEYDOWN:keys(int(wp));return 0;
  case WM_DEVICECHANGE:if(wp==0x8004||wp==0x8000){clip.clear();scan();}return 0;
- case WM_DESTROY:++generation;if(worker.joinable())worker.join();PostQuitMessage(0);return 0;
+ case WM_TIMER:if(wp==42&&!shareOpen()){stopSharing();repaint();}return 0;
+ case WM_DESTROY:stopSharing();++generation;if(worker.joinable())worker.join();PostQuitMessage(0);return 0;
  }
  return DefWindowProcW(h,m,wp,lp);
 }
 #include "tests.h"
 #include "preview.h"
-int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
+int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int){
  instance=app;SetErrorMode(SEM_FAILCRITICALERRORS);SetProcessDPIAware();OleInitialize(nullptr);
  if(!wcscmp(args,L"--preview"))return preview(); if(!wcscmp(args,L"--test"))return tests();
  WNDCLASSW c{};c.hInstance=app;c.style=CS_DBLCLKS;c.lpszClassName=L"DriveXLocal";c.lpfnWndProc=proc;
@@ -554,16 +614,36 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
  if(!win)return 1;
  BOOL dark=TRUE;DwmSetWindowAttribute(win,20,&dark,sizeof dark);
  RECT r{};GetClientRect(win,&r);W=r.right;H=r.bottom;
+ address=CreateWindowW(L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,223,14,W-500,22,win,nullptr,app,nullptr);
+ SendMessageW(address,EM_SETLIMITTEXT,MAX_PATH+1,0);
  search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,W-212,14,192,22,win,nullptr,app,nullptr);
  HFONT font=CreateFontW(-15,0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
- SendMessageW(search,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,0x1501,TRUE,(LPARAM)L"Search this folder");
+ SendMessageW(address,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(search,0x1501,TRUE,(LPARAM)L"Search this folder");
  path=L"G:\\";
+ DWORD mask=GetLogicalDrives();
+ for(int i=0;i<26;i++)if(mask&(1UL<<i)){
+  S drive=L"A:\\";drive[0]=wchar_t(L'A'+i);
+  UINT type=GetDriveTypeW(drive.c_str());
+  if((type==DRIVE_FIXED||type==DRIVE_REMOVABLE)&&!_wcsnicmp(label(drive).c_str(),L"External HDD (",14)){path=drive;break;}
+ }
  if(GetDriveTypeW(path.c_str())!=DRIVE_FIXED&&GetDriveTypeW(path.c_str())!=DRIVE_REMOVABLE)path=L"C:\\";
- DragAcceptFiles(win,TRUE);navigate(path,false);page=homePage;ShowWindow(win,show);UpdateWindow(win);
+ DragAcceptFiles(win,TRUE);navigate(path,false);page=pcPage;loadVolumes();ShowWindow(win,SW_SHOWMAXIMIZED);UpdateWindow(win);
  if(!wcscmp(args,L"--smoke")){
+  if(!IsZoomed(win)||page!=pcPage){DestroyWindow(win);return 53;}
+  if(!launchSharing()){DestroyWindow(win);return 54;}
+  if(WaitForSingleObject(shareProcess,1500)!=WAIT_TIMEOUT){DestroyWindow(win);return 55;}
+  stopSharing();
   action(6);UpdateWindow(win);if(page!=pcPage||volumes.empty()){DestroyWindow(win);return 46;}
-  action(5);UpdateWindow(win);if(page!=homePage){DestroyWindow(win);return 47;}
+
   action(7);UpdateWindow(win);if(page||path!=root()){DestroyWindow(win);return 48;}
+  S before=path; action(at(260,20));
+  if(!IsWindowVisible(address)){DestroyWindow(win);return 49;}
+  SetWindowTextW(address,L"C:\\Windows");finishLocation(false);
+  if(path!=before||IsWindowVisible(address)){DestroyWindow(win);return 50;}
+  wchar_t system[MAX_PATH]{};GetSystemDirectoryW(system,MAX_PATH);
+  action(69);SetWindowTextW(address,system);finishLocation(true);
+  if(path!=system||page!=0||IsWindowVisible(address)||!resolveLocation(L"\\\\server\\share").empty()){DestroyWindow(win);return 51;}
+  action(1);if(path!=before){DestroyWindow(win);return 52;}
   action(70);if(tabs.size()!=2){DestroyWindow(win);return 41;}
   action(82);if(tabs.size()!=1){DestroyWindow(win);return 42;}
   toggle();UpdateWindow(win);if(!full||IsWindowVisible(search)){DestroyWindow(win);return 43;}
@@ -573,6 +653,13 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
  }
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){
+  if(msg.message==WM_KEYDOWN && !full && (msg.wParam==VK_F4 || (msg.wParam=='L' && GetKeyState(VK_CONTROL)<0))){editLocation();continue;}
+  if(msg.hwnd==address&&msg.message==WM_KEYDOWN){
+   if(msg.wParam==VK_RETURN||msg.wParam==VK_ESCAPE){finishLocation(msg.wParam==VK_RETURN);continue;}
+   if(msg.wParam=='A'&&GetKeyState(VK_CONTROL)<0){SendMessageW(address,EM_SETSEL,0,-1);continue;}
+   if(msg.wParam==VK_TAB){SetFocus(search);continue;}
+   if(msg.wParam==VK_F11){finishLocation(false);toggle();continue;}
+  }
   if(msg.hwnd==search&&msg.message==WM_KEYDOWN&&(msg.wParam==VK_ESCAPE||msg.wParam==VK_RETURN||msg.wParam==VK_F11)){
    SetFocus(win);if(msg.wParam!=VK_RETURN)keys(int(msg.wParam));continue;
   }
@@ -580,5 +667,10 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
  }
  DeleteObject(font);OleUninitialize();return 0;
 }
+
+
+
+
+
 
 
