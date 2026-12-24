@@ -1,11 +1,11 @@
 #pragma once
 
 constexpr int pcPage=9;
-struct Shortcut { const wchar_t* name; wchar_t icon; COLORREF color; };
+struct Shortcut { const wchar_t* name; wchar_t icon; COLORREF color; COLORREF fade; };
 constexpr Shortcut shortcuts[]={
- {L"Images",0xeb9f,RGB(117,187,255)}, {L"Videos",0xe714,RGB(198,154,252)},
- {L"Music",0xe8d6,RGB(255,138,159)}, {L"Documents",0xe8a5,blue},
- {L"Downloads",0xe896,RGB(106,219,187)}, {L"Games",0xe7fc,gold}
+ {L"Images",0xeb9f,RGB(59,130,246),RGB(147,197,253)}, {L"Videos",0xe714,RGB(139,92,246),RGB(196,181,253)},
+ {L"Music",0xe8d6,RGB(244,63,94),RGB(253,164,175)}, {L"Documents",0xe8a5,RGB(37,99,235),RGB(96,165,250)},
+ {L"Downloads",0xe896,RGB(34,197,94),RGB(134,239,172)}, {L"Games",0xe7fc,RGB(249,115,92),RGB(253,186,116)}
 };
 struct VolumeInfo { S name; ULONGLONG total,available; };
 std::vector<VolumeInfo> volumes;
@@ -29,58 +29,61 @@ void shortcut(int i){
  page=0;navigate(p);
 }
 void sidePanel(){
- nav(106,6,0xe7f8,L"This PC",page==pcPage);
+ nav(102,6,0xe7f8,L"This PC",page==pcPage);
  if(drives.empty())return;
- nav(150,7,0xeda2,volumeName,!page&&path==root(),blue);
- rect(17,215,176,2,RGB(75,75,75));
- text(21,219,175,26,L"Folders   "+root(),13,muted,true);
+ nav(138,7,0xeda2,volumeName,!page&&path==root(),blue);
+ rect(17,178,176,1,line);
+ text(21,182,175,22,L"FOLDERS   "+root(),11,muted,true);
  for(int i=0;i<6;i++){
   auto& s=shortcuts[i];
-  nav(247+i*36,55+i,s.icon,s.name,!page&&!_wcsicmp(path.c_str(),join(root(),s.name).c_str()),s.color);
+  nav(206+i*30,55+i,s.icon,s.name,!page&&!_wcsicmp(path.c_str(),join(root(),s.name).c_str()),s.color);
  }
- rect(17,469,176,2,RGB(75,75,75));
- nav(476,10,0xe7fc,L"Game Station");nav(512,11,0xe72e,L"Private Vault",page==1);
- nav(548,12,0xe896,L"Backups",page==2);nav(584,13,0xe9d9,L"Drive health",page==3);
- int y=std::max(621,H-111);
- rect(17,y,176,2,RGB(75,75,75));
- nav(y+3,14,0xe713,L"Settings",page==4);nav(y+39,15,0xf847,L"Safe eject",page==5);
+ rect(17,390,176,1,line);
+ nav(396,10,0xe7fc,L"Game Station",false,coral);nav(428,11,0xe72e,L"Private Vault",page==1,violet);
+ nav(460,12,0xe896,L"Backups",page==2,mint);nav(492,13,0xe9d9,L"Drive health",page==3,blue);
+ nav(524,27,0xe701,shareOpen()?L"Stop sharing":L"Wi-Fi sharing",shareOpen(),shareOpen()?mint:blue);
+ nav(556,16,0xe898,L"Receiving",page==7,mint);
+ int y=std::max(596,H-106);
+ rect(17,y,176,1,line);
+ nav(y+4,14,0xe713,L"Settings",page==4,muted);nav(y+38,15,0xf847,L"Safe eject",page==5,muted);
 }
-void driveTile(int x,int y,int width,int id,const VolumeInfo& info){
+void startRingAnim();
+void driveTile(int x,int y,int width,int height,int id,const VolumeInfo& info){
  bool external=_wcsnicmp(info.name.c_str(),L"External HDD (",14)==0;
+ double usedFrac=info.total?std::clamp(1.0-double(info.available)/double(info.total),0.0,1.0):0.0;
+ bool warn=usedFrac>0.9;
+ double eased=1.0-std::pow(1.0-std::clamp(ringAnim,0.0,1.0),3.0);
+ ULONGLONG usedBytes=info.total>info.available?info.total-info.available:0;
+ rect(x,y,width,height,hover==id?RGB(45,48,54):panel,10);
  if(external){
-  rect(x,y,width,98,blue,12);
-  rect(x+2,y+2,width-4,94,hover==id?RGB(40,75,98):RGB(27,52,71),10);
- }else rect(x,y,width,98,hover==id?RGB(48,53,56):panel,12);
- glyph(x+22,y+32,0xeda2,blue,30);
- int n=width-96;
- text(x+74,y+10,n,26,info.name,16,fg,true);
- rect(x+74,y+44,n,6,RGB(65,65,65),6);
- S summary=L"Space unavailable";
- if(info.total){
-  int used=int(n*(1.0-double(info.available)/double(info.total)));
-  rect(x+74,y+44,used,6,used>n*0.9?RGB(251,123,113):blue,6);
-  summary=formatSize(info.available)+L" free of "+formatSize(info.total);
+  rect(x,y,width,2,blue,2);
  }
- text(x+74,y+56,n,30,summary,14,muted);
- hit(x,y,width,98,id);
+ glass::hddIsometric(dc,x+58,y+height/2+10,96,external);
+ int tx=x+118,tw=width-132;
+ text(tx,y+14,tw,24,info.name,15,fg,true);
+ glass::glowBar(dc,tx,y+46,tw,8,usedFrac*eased,warn);
+ text(tx,y+62,tw,20,formatSize(usedBytes)+L" / "+formatSize(info.total)+L" Used",12,muted);
+ text(tx,y+80,tw,18,formatSize(info.available)+L" free",11,external?mint:muted);
+ hit(x,y,width,height,id);
 }
-int driveRows(){return std::max(1,(H-258)/110);}
+int driveRows(){return std::max(1,(H-210)/122);}
 int maxOffset(){return std::max(0,(int(volumes.size())+1)/2-driveRows());}
 void landing(){
- int x=244,w=W-x-32;
- text(x,116,w,44,L"This PC",26,fg,true);
- {
-  text(x,172,w,36,L"External USB drives ("+to_wstring(volumes.size())+L")",16,fg,true);
-  if(volumes.empty()){text(x,235,w,36,L"Connect an external USB drive to get started.",18,muted);button(x,295,130,L"Refresh",4);return;}
-  if(maxOffset()>0){
-   driveOffset=std::min(driveOffset,maxOffset());
-   button(x+w-144,170,66,L"Up",66);button(x+w-72,170,72,L"Down",67);
-  }else driveOffset=0;
-  int cell=(w-14)/2;
-  for(int j=0;j<driveRows()*2;j++){
-   int i=driveOffset*2+j;if(i>=int(volumes.size()))break;
-   driveTile(x+j%2*(cell+14),222+j/2*110,cell,100+i,volumes[i]);
-  }
+ int x=240,w=W-x-28,y=114;
+ text(x,y,w-140,30,L"External USB drives ("+to_wstring(volumes.size())+L")",16,fg,true);
+ if(maxOffset()>0){
+  driveOffset=std::min(driveOffset,maxOffset());
+  button(x+w-110,y-2,48,L"‹",66);
+  button(x+w-54,y-2,48,L"›",67);
+ }else driveOffset=0;
+ if(volumes.empty()){
+  text(x,y+56,w,30,L"Connect an external USB drive to get started.",16,muted);
+  button(x,y+98,130,L"Refresh",4,true);return;
+ }
+ int cw=std::min(380,(w-16)/2),ch=108;
+ for(int j=0;j<driveRows()*2;j++){
+  int i=driveOffset*2+j;if(i>=int(volumes.size()))break;
+  driveTile(x+(j%2)*(cw+16),y+44+(j/2)*(ch+14),cw,ch,100+i,volumes[i]);
  }
 }
 

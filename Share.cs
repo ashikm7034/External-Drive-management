@@ -37,17 +37,83 @@ sealed partial class Session : IDisposable {
     string Form(string html){return html.Replace("method=post>","method=post><input type=hidden name=key value='"+formKey+"'>");}
     readonly object gate=new object();
     readonly Dictionary<string,DateTime> cookies=new Dictionary<string,DateTime>();
-    readonly SemaphoreSlim slots=new SemaphoreSlim(5);
+    readonly SemaphoreSlim slots=new SemaphoreSlim(12);
     readonly List<TcpClient> live=new List<TcpClient>();
     readonly TcpListener listener;
     readonly X509Certificate2 cert;
     readonly string[] paths;
     readonly List<FileStream> pinned=new List<FileStream>();
     readonly string host;
+    readonly bool persist;
     volatile bool stopped;
     string code;
     int errors;
     DateTime expiry;
+    static string StateDir {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DriveX");}}
+    static string CertFile {get{return Path.Combine(StateDir,"share-cert.dat");}}
+    static string TrustFile {get{return Path.Combine(StateDir,"trusted.dat");}}
+    static X509Certificate2 LoadOrCreateCert(IPAddress ip,bool persist){
+        if(persist&&File.Exists(CertFile)){
+            try{
+                byte[] plain=ProtectedData.Unprotect(File.ReadAllBytes(CertFile),null,DataProtectionScope.CurrentUser);
+                int sep=Array.IndexOf(plain,(byte)'\n');
+                if(sep>0&&Encoding.UTF8.GetString(plain,0,sep)==ip.ToString()){
+                    byte[] pfx=new byte[plain.Length-sep-1];
+                    Buffer.BlockCopy(plain,sep+1,pfx,0,pfx.Length);
+                    var loaded=new X509Certificate2(pfx,"",X509KeyStorageFlags.UserKeySet|X509KeyStorageFlags.Exportable);
+                    if(loaded.NotAfter>DateTime.UtcNow.AddDays(1))return loaded;
+                    loaded.Dispose();
+                }
+            }catch{}
+        }
+        using(var rsa=RSA.Create()){
+            rsa.KeySize=2048;
+            var req=new CertificateRequest("CN="+ip,rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+            var san=new SubjectAlternativeNameBuilder();san.AddIpAddress(ip);
+            req.CertificateExtensions.Add(san.Build());
+            var usages=new OidCollection();usages.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+            req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(usages,false));
+            using(var raw=req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5),DateTimeOffset.UtcNow.AddDays(30))){
+                byte[] pfx=raw.Export(X509ContentType.Pfx,"");
+                if(persist){
+                    try{
+                        Directory.CreateDirectory(StateDir);
+                        byte[] head=Encoding.UTF8.GetBytes(ip+"\n");
+                        byte[] blob=new byte[head.Length+pfx.Length];
+                        Buffer.BlockCopy(head,0,blob,0,head.Length);
+                        Buffer.BlockCopy(pfx,0,blob,head.Length,pfx.Length);
+                        File.WriteAllBytes(CertFile,ProtectedData.Protect(blob,null,DataProtectionScope.CurrentUser));
+                    }catch{}
+                }
+                return new X509Certificate2(pfx,"",X509KeyStorageFlags.UserKeySet);
+            }
+        }
+    }
+    void LoadTrusted(){
+        if(!persist||!File.Exists(TrustFile))return;
+        try{
+            byte[] plain=ProtectedData.Unprotect(File.ReadAllBytes(TrustFile),null,DataProtectionScope.CurrentUser);
+            foreach(string line in Encoding.UTF8.GetString(plain).Split('\n')){
+                string[] parts=line.Trim().Split('|');long ticks;
+                if(parts.Length==2&&long.TryParse(parts[1],out ticks)){
+                    DateTime until=new DateTime(ticks,DateTimeKind.Utc);
+                    if(until>DateTime.UtcNow)cookies[parts[0]]=until;
+                }
+            }
+        }catch{}
+    }
+    void SaveTrusted(){
+        if(!persist)return;
+        try{
+            Directory.CreateDirectory(StateDir);
+            var sb=new StringBuilder();int saved=0;
+            foreach(var kv in cookies){
+                if(kv.Value>DateTime.UtcNow.AddHours(1)&&saved++<16)sb.Append(kv.Key).Append('|').Append(kv.Value.Ticks).Append('\n');
+            }
+            if(sb.Length==0){if(File.Exists(TrustFile))File.Delete(TrustFile);return;}
+            File.WriteAllBytes(TrustFile,ProtectedData.Protect(Encoding.UTF8.GetBytes(sb.ToString()),null,DataProtectionScope.CurrentUser));
+        }catch{}
+    }
     public string Url { get {return "https://"+host+"/";} }
     public string Fingerprint {get {using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(cert.RawData)).Replace("-","");}}
     public int Count {get {lock(gate){int count=0;foreach(var until in cookies.Values)if(until>DateTime.UtcNow)count++;return count;}}}
@@ -65,25 +131,17 @@ sealed partial class Session : IDisposable {
     public void Revoke(){
         lock(gate){
             code=null;cookies.Clear();
+            if(persist)try{if(File.Exists(TrustFile))File.Delete(TrustFile);}catch{}
             foreach(var c in live)c.Close();
         }
     }
     public Session(IPAddress ip,string[] files,int port,string root=null,bool upload=false,bool downloads=false){
         downloadsOnly=downloads;
         drive=root;canUpload=upload;
+        persist=!IPAddress.IsLoopback(ip);
         paths=(string[])files.Clone();
-        using(var rsa=RSA.Create()){
-            rsa.KeySize=2048;
-            var req=new CertificateRequest("CN="+ip,rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
-            var san=new SubjectAlternativeNameBuilder();san.AddIpAddress(ip);
-            req.CertificateExtensions.Add(san.Build());
-            var usages=new OidCollection();usages.Add(new Oid("1.3.6.1.5.5.7.3.1"));
-            req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(usages,false));
-            using(var raw=req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5),DateTimeOffset.UtcNow.AddDays(2))){
-                string pass=Convert.ToBase64String(RandomBytes(32));
-                cert=new X509Certificate2(raw.Export(X509ContentType.Pfx,pass),pass,X509KeyStorageFlags.UserKeySet);
-            }
-        }
+        cert=LoadOrCreateCert(ip,persist);
+        LoadTrusted();
         listener=new TcpListener(ip,port);listener.ExclusiveAddressUse=true;
         try {
             foreach(var path in paths){
@@ -91,7 +149,7 @@ sealed partial class Session : IDisposable {
                 if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Select regular files only.");
                 pinned.Add(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read));
             }
-            listener.Start(5);
+            listener.Start(24);
         }catch{Dispose();throw;}
         host=listener.LocalEndpoint.ToString();
         NewCode();new Thread(Accept){IsBackground=true}.Start();
@@ -100,7 +158,7 @@ sealed partial class Session : IDisposable {
         while(!stopped){
             try {
                 var client=listener.AcceptTcpClient();
-                if(!slots.Wait(0)){client.Close();continue;}
+                if(!slots.Wait(3000)){client.Close();continue;}
                 lock(gate){if(stopped){client.Close();return;}live.Add(client);}
                 ThreadPool.QueueUserWorkItem(delegate{
                     try{Serve(client);}catch(Exception){}
@@ -111,7 +169,7 @@ sealed partial class Session : IDisposable {
         }
     }
     static string Html(string value){return WebUtility.HtmlEncode(value);}
-    const string Head="<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><meta charset=utf-8><title>DriveX</title><style>body{background:#141619;color:#eee;font:17px system-ui;margin:9vw auto;padding:18px;max-width:520px}h1{font-size:26px}p{color:#bbc4cb}a,button,input{display:block;padding:15px;margin:14px 0;background:#272d33;color:#87d4ff;border:0;border-radius:10px;text-decoration:none;font-size:17px;overflow-wrap:anywhere}button{background:#8ad5ff;color:#111}input[type=text]{width:90%;letter-spacing:5px}small{color:#8ad5ff}</style><small>DriveX &nbsp; / &nbsp; Wi-Fi</small>";
+    const string Head="<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><meta charset=utf-8><title>DriveX</title><style>body{background:#141619;color:#eee;font:17px system-ui;margin:9vw auto;padding:18px;max-width:520px}h1{font-size:26px}p{color:#bbc4cb}a,button,input{display:block;padding:15px;margin:14px 0;background:#272d33;color:#87d4ff;border:0;border-radius:10px;text-decoration:none;font-size:17px;overflow-wrap:anywhere}button{background:#8ad5ff;color:#111}input[type=text]{width:90%;letter-spacing:5px}small{color:#8ad5ff}[hidden]{display:none}input[type=file],progress{box-sizing:border-box;width:100%}</style><small>DriveX &nbsp; / &nbsp; Wi-Fi</small>";
     const string Login="<h1>Connect this device</h1><p>Enter the code shown on your PC.</p><form action=/pair method=post><input name=code type=text inputmode=numeric pattern='[0-9]{6}' maxlength=6 autocomplete=off required><label><input style='display:inline' type=checkbox name=trust value=1> Trust this browser until sharing stops (up to 8 hours)</label><button>Connect</button></form>";
     static void Send(Stream stream,string status,string body,string extra=""){
         byte[] bytes=Encoding.UTF8.GetBytes(Head+body);
@@ -119,7 +177,7 @@ sealed partial class Session : IDisposable {
         stream.Write(bytes,0,bytes.Length);
     }
     static void Headers(Stream stream,string status,string type,long size,string extra){
-        string text="HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nReferrer-Policy: same-origin\r\nContent-Type: "+type+"\r\nContent-Length: "+size+"\r\n"+extra+"\r\n";
+        string text="HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; img-src 'self'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\nReferrer-Policy: same-origin\r\nContent-Type: "+type+"\r\nContent-Length: "+size+"\r\n"+extra+"\r\n";
         byte[] bytes=Encoding.ASCII.GetBytes(text);stream.Write(bytes,0,bytes.Length);
     }
     static string Line(Stream s,ref int budget){
@@ -132,7 +190,8 @@ sealed partial class Session : IDisposable {
         throw new IOException();
     }
     void Serve(TcpClient client){
-        client.ReceiveTimeout=8000;client.SendTimeout=15000;
+        client.ReceiveTimeout=30000;client.SendTimeout=30000;client.NoDelay=true;
+        client.ReceiveBufferSize=524288;client.SendBufferSize=524288;
         using(var stream=new SslStream(client.GetStream(),false)){
             stream.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
             try{
@@ -151,6 +210,14 @@ sealed partial class Session : IDisposable {
                 string v=c.Trim();if(v.StartsWith("__Host-dx=",StringComparison.Ordinal))token=v.Substring(10);
             }
             if(req[0]=="POST"&&req[1]=="/upload"){Upload(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/download"){DownloadFromUrl(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/download-pause"){PauseDownload(stream,token);return;}
+            if(req[0]=="POST"&&req[1]=="/download-resume"){ResumeDownload(stream,token);return;}
+            if(req[0]=="POST"&&req[1]=="/download-cancel"){CancelDownload(stream,token);return;}
+            if(req[0]=="POST"&&req[1]=="/mkdir"){MakeDir(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/rename"){RenameItem(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/delete"){DeleteItems(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/copy"){CopyOrMoveItems(stream,headers,token);return;}
             if(req[0]=="POST"){
                 int len=int.Parse(headers["Content-Length"]);
                 if(len<0||len>512)throw new IOException();
@@ -174,7 +241,8 @@ sealed partial class Session : IDisposable {
                     valid=!stopped&&code!=null&&expiry>DateTime.UtcNow&&body=="code="+code+(trusted?"&trust=1":"");
                     if(valid){
                         code=null;token=BitConverter.ToString(RandomBytes(32)).Replace("-","");
-                        cookies[token]=DateTime.UtcNow.AddMinutes(trusted?480:15);
+                        cookies[token]=trusted?DateTime.UtcNow.AddDays(30):DateTime.UtcNow.AddMinutes(15);
+                        if(trusted)SaveTrusted();
                     }else if(++errors>=5)code=null;
                 }
                 if(!valid){Send(stream,"403 Forbidden","<p>Invalid or expired code. Check DriveX.</p>"+Form(Login));return;}
@@ -183,9 +251,20 @@ sealed partial class Session : IDisposable {
             if(req[0]!="GET")throw new IOException();
             DateTime until;bool allowed;
             lock(gate)allowed=!stopped&&cookies.TryGetValue(token,out until)&&until>DateTime.UtcNow;
-            if(!allowed){Send(stream,"200 OK",Form(Login));return;}
+            if(!allowed){
+                if(req[1]=="/ping"){Send(stream,"401 Unauthorized","<p>Pair required</p>");return;}
+                Send(stream,"200 OK",Form(Login));return;
+            }
+            if(req[1]=="/ping"){byte[] ok=Encoding.ASCII.GetBytes("ok");Headers(stream,"200 OK","text/plain",ok.Length,"");stream.Write(ok,0,ok.Length);return;}
+            if(drive!=null&&req[1]=="/download-status"){DownloadStatus(stream);return;}
+            if(canUpload&&drive!=null&&req[1]=="/send.js"){Script(stream);return;}
+            if(drive!=null&&req[1].StartsWith("/thumb/",StringComparison.Ordinal)){Thumbnails(stream,req[1].Substring(7),token);return;}
+            if(drive!=null&&!downloadsOnly&&req[1].StartsWith("/files/",StringComparison.Ordinal)){MobileList(stream,req[1].Substring(7));return;}
             if(drive!=null && (req[1]=="/downloads"||downloadsOnly&&req[1]=="/")){Downloads(stream,req[1]=="/");return;}
-            if(drive!=null){Browse(stream,req[1]);return;}
+            if(drive!=null){
+                string range=null;headers.TryGetValue("Range",out range);
+                Browse(stream,req[1],range);return;
+            }
             if(req[1]=="/"){
                 var body=new StringBuilder("<h1>Shared files</h1><p>Read only · Tap a file to download</p>");
                 for(int i=0;i<paths.Length;i++)body.Append("<a href='/get/"+i+"'>"+Html(Path.GetFileName(paths[i]))+"</a>");
@@ -199,7 +278,7 @@ sealed partial class Session : IDisposable {
             lock(input){
                 input.Position=0;
                 Headers(stream,"200 OK","application/octet-stream",input.Length,"Content-Disposition: attachment; filename*=UTF-8''"+Uri.EscapeDataString(Path.GetFileName(file))+"\r\n");
-                input.CopyTo(stream,65536);
+                input.CopyTo(stream,262144);
             }
             }catch(Exception){
                 Send(stream,"400 Bad Request","<p>Could not process request. <a href='/'>Return to DriveX</a></p>");
@@ -224,14 +303,14 @@ sealed partial class ShareWindow : Form {
         byte[] a=ip.GetAddressBytes();
         return a.Length==4&&(a[0]==10||a[0]==192&&a[1]==168||a[0]==172&&a[1]>=16&&a[1]<32);
     }
-    static string Request(Session session,string method,string target,string data,string cookie,string uploadPath="sample/doc.txt"){
+    static string Request(Session session,string method,string target,string data,string cookie,string uploadPath="sample/doc.txt",string extraHeaders=""){
         Uri uri=new Uri(session.Url);
         using(var c=new TcpClient("127.0.0.1",uri.Port))
         using(var s=new SslStream(c.GetStream(),false,delegate(object sender,X509Certificate remote,X509Chain chain,SslPolicyErrors errors){
             using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(remote.GetRawCertData())).Replace("-","")==session.Fingerprint;
         })){
             s.AuthenticateAsClient("127.0.0.1",null,SslProtocols.Tls12,false);
-            var req=Encoding.ASCII.GetBytes(method+" "+target+" HTTP/1.1\r\nHost: "+uri.Authority+"\r\nOrigin: null\r\nX-DriveX-Path: "+Convert.ToBase64String(Encoding.UTF8.GetBytes(uploadPath))+"\r\nCookie: "+cookie+"\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "+data.Length+"\r\n\r\n"+data);
+            var req=Encoding.ASCII.GetBytes(method+" "+target+" HTTP/1.1\r\nHost: "+uri.Authority+"\r\nOrigin: null\r\nX-DriveX-Path: "+Convert.ToBase64String(Encoding.UTF8.GetBytes(uploadPath))+"\r\nCookie: "+cookie+"\r\n"+extraHeaders+"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: "+data.Length+"\r\n\r\n"+data);
             s.Write(req,0,req.Length);return new StreamReader(s).ReadToEnd();
         }
     }
@@ -247,9 +326,11 @@ sealed partial class ShareWindow : Form {
                 string key=html.Split(new[]{"name=key value='" },StringSplitOptions.None)[1].Substring(0,32);
                 string prefix="key="+key+"&";
                 if(!Request(s,"POST","/pair","code="+code,"").Contains("403 Forbidden"))return 6;
+                if(!Request(s,"GET","/ping","","").Contains("401 Unauthorized"))return 31;
                 string pair=Request(s,"POST","/pair",prefix+"code="+code+"&trust=1","");
                 if(!pair.Contains("303 See Other"))return 2;
                 string cookie=pair.Split(new[]{"Set-Cookie: "},StringSplitOptions.None)[1].Split(';')[0];
+                if(!Request(s,"GET","/ping","",cookie).Contains("\r\n\r\nok"))return 32;
                 if(!Request(s,"GET","/get/0","",cookie).Contains("sample-data"))return 3;
                 if(!Request(s,"POST","/pair",prefix+"code="+code,"").Contains("403 Forbidden"))return 4;
                 s.Revoke();
@@ -268,8 +349,30 @@ sealed partial class ShareWindow : Form {
                     string listing=Request(s,"GET","/","",cookie);
                     if(!listing.Contains("read.txt")||listing.Contains("private.dxv"))return 11;
                     if(!Request(s,"GET","/item/0","",cookie).Contains("download-test"))return 12;
+                    string ranged=Request(s,"GET","/item/0?inline=1","",cookie,"sample/doc.txt","Range: bytes=0-7\r\n");
+                    if(!ranged.Contains("206 Partial Content")||!ranged.Contains("Content-Range: bytes 0-7/13")||!ranged.EndsWith("download"))return 33;
+                    string mk=Request(s,"POST","/mkdir","",cookie,"sample/doc.txt","X-DriveX-Parent: root\r\nX-DriveX-Name: "+Convert.ToBase64String(Encoding.UTF8.GetBytes("testdir"))+"\r\n");
+                    if(!mk.Contains("201 Created"))return 34;
+                    Directory.Delete(Path.Combine(root,"testdir"));
+                    if(!Request(s,"GET","/download-status","",cookie).Contains("idle\t"))return 35;
+                    if(!listing.Contains("/send.js")||!Request(s,"GET","/send.js","",cookie).Contains("XMLHttpRequest"))return 29;
+                    string photo=Path.Combine(root,"thumb.png");
+                    try{
+                        using(var sample=new System.Drawing.Bitmap(36,24))sample.Save(photo,System.Drawing.Imaging.ImageFormat.Png);
+                        if(!Request(s,"GET","/files/root","",cookie).Contains("P\t1\tthumb.png"))return 26;
+                        if(!Request(s,"GET","/thumb/1","",cookie).Contains("Content-Type: image/jpeg"))return 27;
+                        if(Request(s,"GET","/thumb/1","","").Contains("Content-Type: image/jpeg"))return 28;
+                    }finally{File.Delete(photo);}
                     for(int i=0;i<2;i++)if(!Request(s,"POST","/upload","hello",cookie).Contains("201 Created"))return 13;
                     string folder=Path.Combine(root,"DriveX Inbox","sample");
+                    string payload=new string('x',1024*1024);
+                    System.Threading.Tasks.Parallel.For(0,2,i=>{
+                        if(!Request(s,"POST","/upload",payload,cookie,"sample/bulk.bin").Contains("201 Created"))throw new IOException();
+                    });
+                    foreach(string bulk in new[]{"bulk.bin","bulk (1).bin"}){
+                        if(File.ReadAllText(Path.Combine(folder,bulk))!=payload)return 30;
+                        File.Delete(Path.Combine(folder,bulk));
+                    }
                     if(File.ReadAllText(Path.Combine(folder,"doc (1).txt"))!="hello")return 14;
                     File.Delete(Path.Combine(folder,"doc.txt"));File.Delete(Path.Combine(folder,"doc (1).txt"));
                     Directory.Delete(folder);Directory.Delete(Path.Combine(root,"DriveX Inbox"));
@@ -308,8 +411,3 @@ sealed partial class ShareWindow : Form {
         }
     }
 }
-
-
-
-
-

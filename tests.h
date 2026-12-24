@@ -29,6 +29,19 @@ int tests(){
   wchar_t temp[MAX_PATH]{},name[MAX_PATH]{};
   if(!GetTempPathW(MAX_PATH,temp)||!GetTempFileNameW(temp,L"dxt",0,name))return 17;
   S sealed=S(name)+L".dxv",restored=S(name)+L".out";
+  {
+   BITMAPFILEHEADER bh{0x4d42,62,0,0,54};
+   BITMAPINFOHEADER bi{};bi.biSize=40;bi.biWidth=2;bi.biHeight=1;bi.biPlanes=1;bi.biBitCount=24;
+   BYTE pixels[8]={0,0,255,255,0,0,0,0};
+   HANDLE file=CreateFileW(name,GENERIC_WRITE,0,nullptr,TRUNCATE_EXISTING,0,nullptr);
+   DWORD written=0;
+   WriteFile(file,&bh,sizeof bh,&written,nullptr);WriteFile(file,&bi,sizeof bi,&written,nullptr);
+   WriteFile(file,pixels,sizeof pixels,&written,nullptr);CloseHandle(file);
+   thumbs::ComPtr<IWICImagingFactory> factory;
+   CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory));
+   thumbs::Image image;thumbs::decode(factory.Get(),name,image);
+   if(image.width!=2||image.height!=1||image.pixels[2]!=255||image.pixels[4]!=255){DeleteFileW(name);return 38;}
+  }
   {HANDLE file=CreateFileW(name,GENERIC_WRITE,0,nullptr,TRUNCATE_EXISTING,0,nullptr);
    DWORD count=0;WriteFile(file,plain.data(),DWORD(plain.size()),&count,nullptr);CloseHandle(file);}
   if(createItem(name,false))return 30;
@@ -46,6 +59,3 @@ int tests(){
   return 0;
  }catch(...){return 20;}
 }
-
-
-

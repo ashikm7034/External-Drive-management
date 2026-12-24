@@ -16,21 +16,27 @@ final class Downloads {
     private EditText address;
     private TextView note;
     private ProgressBar bar;
-    private volatile boolean cancel;
-    private String pending, pendingType, pendingSession;
+    private Button pauseBtn;
+    private volatile boolean cancel,pcPaused;
+    private String pending, pendingType, pendingSession, lastLink, lastName;
     private static final long LIMIT=64L<<30;
     Downloads(Main app){this.app=app;}
     void show(LinearLayout box){
-        app.label(box,"Download manager",23);
-        app.label(box,"Direct HTTPS links  •  External HDD / DriveX Inbox / Downloads",14);
+        app.label(box,"Download manager",16).setTypeface(null,android.graphics.Typeface.BOLD);
+        app.label(box,"Direct HTTPS links  •  External HDD / DriveX Inbox / Downloads",12).setTextColor(Main.MUTED);
         address=new EditText(app);
-        address.setSingleLine();address.setInputType(17);address.setHint("Paste a download link");address.setSaveEnabled(false);
+        address.setSingleLine();address.setInputType(17);address.setHint("Paste a download link");
+        address.setHintTextColor(0xffa8a29e);address.setTextColor(Main.INK);
+        address.setBackground(app.boxBg(Main.BG,10,Main.BORDER));
+        address.setPadding(app.dp(12),app.dp(10),app.dp(12),app.dp(10));address.setSaveEnabled(false);
         if(app.sharedText.trim().startsWith("https://"))address.setText(app.sharedText.trim());
-        box.addView(address);
-        app.button(box,"Download to HDD",v->start());
-        note=app.label(box,"Keep this screen open during transfer.",14);
+        LinearLayout.LayoutParams alp=new LinearLayout.LayoutParams(-1,-2);alp.setMargins(0,app.dp(6),0,app.dp(6));
+        box.addView(address,alp);
+        app.primaryButton(box,"Download to HDD",v->start());
+        note=app.label(box,"Keep this screen open during transfer.",12);note.setTextColor(Main.MUTED);
         bar=new ProgressBar(app,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);box.addView(bar);
-        app.button(box,"Stop transfer",v->{cancel=true;});
+        pauseBtn=app.button(box,"Pause PC download",v->togglePause());
+        app.button(box,"Stop transfer",v->{cancel=true;},0xfffee2e2,0xffb91c1c);
         app.button(box,"HDD downloads   /   Save & open",v->list());
     }
     boolean ready(){
@@ -48,13 +54,13 @@ final class Downloads {
         String base=u.getLastPathSegment();
         if(base==null||base.isEmpty())base="Download.bin";
         EditText file=new EditText(app);file.setText(base.replaceAll("[\\\\/:*?\"<>|]","_"));file.setSingleLine();
-        new AlertDialog.Builder(app).setTitle("Save to external HDD").setMessage("Source: "+u.getHost()+"\nFile name").setView(file)
-            .setPositiveButton("Download",(d,w)->{
+        new AlertDialog.Builder(app).setTitle("Save to external HDD (PC)").setMessage("Source: "+u.getHost()+"\nFile name (downloaded directly by PC)").setView(file)
+            .setPositiveButton("Download on PC",(d,w)->{
                 String name=file.getText().toString().trim();
                 if(!name.matches("[^\\\\/:*?\"<>|\\p{Cntrl}]{1,145}")||name.endsWith(".")||name.toLowerCase(Locale.ROOT).matches(".*\\.(dxv|part|lnk|url|scf|library-ms|search-ms|desktop|ini)")){
                     note.setText("Choose a valid file name.");return;
                 }
-                run(()->fetch(link,name));
+                run(()->fetchOnPc(link,name));
             }).setNegativeButton("Cancel",null).show();
     }
     void run(Main.Work task){
@@ -98,7 +104,7 @@ final class Downloads {
         throw new IOException("Too many redirects.");
     }
     long pump(InputStream in,OutputStream out,long total,long limit,String stage)throws Exception{
-        long done=0,last=0;byte[] buf=new byte[65536];
+        long done=0,last=0;byte[] buf=new byte[262144];
         for(int n;(n=in.read(buf))!=-1;){
             if(cancel||app.isFinishing()||app.isDestroyed())throw new IOException("Transfer cancelled.");
             done+=n;if(done>limit)throw new IOException("Transfer exceeds the size limit.");
@@ -112,6 +118,92 @@ final class Downloads {
         }
         if(total>=0&&done!=total)throw new IOException("Incomplete response.");
         return done;
+    }
+    void togglePause(){
+        if(!ready()&&!pcPaused)return;
+        if(pcPaused){
+            pcPaused=false;
+            app.runOnUiThread(()->pauseBtn.setText("Pause PC download"));
+            run(()->resumeOnPc());
+            return;
+        }
+        new Thread(()->{
+            try{
+                HttpsURLConnection c=app.connect("download-pause");
+                c.setDoOutput(true);c.setRequestMethod("POST");c.setFixedLengthStreamingMode(0);
+                c.getOutputStream().close();c.getResponseCode();c.disconnect();
+                pcPaused=true;
+                app.runOnUiThread(()->{pauseBtn.setText("Resume PC download");note.setText("PC download paused. Tap Resume to continue.");});
+            }catch(Exception ignored){}
+        }).start();
+    }
+    String resumeOnPc()throws Exception{
+        HttpsURLConnection dest=app.connect("download-resume");
+        dest.setDoOutput(true);dest.setRequestMethod("POST");dest.setFixedLengthStreamingMode(0);
+        try{
+            dest.getOutputStream().close();
+            int code=dest.getResponseCode();
+            if(code!=202&&code!=200)throw new IOException("Cannot resume (HTTP "+code+").");
+        }finally{dest.disconnect();}
+        return pollPcDownload();
+    }
+    String fetchOnPc(String link,String name)throws Exception{
+        lastLink=link;lastName=name;pcPaused=false;
+        app.runOnUiThread(()->{pauseBtn.setVisibility(android.view.View.VISIBLE);pauseBtn.setText("Pause PC download");});
+        HttpsURLConnection dest=app.connect("download");
+        dest.setDoOutput(true);dest.setRequestMethod("POST");
+        dest.setFixedLengthStreamingMode(0);
+        dest.setRequestProperty("X-DriveX-Url",Base64.encodeToString(link.getBytes("UTF-8"),Base64.NO_WRAP));
+        dest.setRequestProperty("X-DriveX-Path",Base64.encodeToString(("Downloads/"+name).getBytes("UTF-8"),Base64.NO_WRAP));
+        app.runOnUiThread(()->note.setText("Starting PC download…"));
+        try{
+            dest.getOutputStream().close();
+            int code=dest.getResponseCode();
+            if(code!=202&&code!=201)throw new IOException("PC download failed (HTTP "+code+").");
+        }finally{dest.disconnect();}
+        return pollPcDownload();
+    }
+    String pollPcDownload()throws Exception{
+        while(true){
+            if(cancel||app.isFinishing()||app.isDestroyed()){
+                try{
+                    HttpsURLConnection c=app.connect("download-cancel");
+                    c.setDoOutput(true);c.setRequestMethod("POST");c.setFixedLengthStreamingMode(0);
+                    c.getOutputStream().close();c.getResponseCode();c.disconnect();
+                }catch(Exception ignored){}
+                app.runOnUiThread(()->pauseBtn.setVisibility(android.view.View.GONE));
+                throw new IOException("Cancelled");
+            }
+            Thread.sleep(400);
+            String line=null;
+            try{
+                HttpsURLConnection st=app.connect("download-status");
+                try{
+                    if(st.getResponseCode()!=200)return "Sent to PC. Check PC Receiving tab for progress.";
+                    try(BufferedReader br=new BufferedReader(new InputStreamReader(st.getInputStream(),"UTF-8"))){line=br.readLine();}
+                }finally{st.disconnect();}
+            }catch(Exception ignored){
+                return "Sent to PC! PC continues downloading even if phone disconnects.";
+            }
+            if(line==null)continue;
+            String[] p=line.split("\t",7);
+            if(p.length<7)continue;
+            String status=p[0];
+            long done=Long.parseLong(p[1]),total=Long.parseLong(p[2]);
+            String mode=p[4],mbs=p[5],msg=p[6];
+            if("paused".equals(status)){
+                pcPaused=true;
+                final int pct=total>0?(int)(100L*done/total):0;
+                app.runOnUiThread(()->{bar.setProgress(pct);pauseBtn.setText("Resume PC download");});
+                return "PC paused at "+pct+"% — tap Resume PC download";
+            }
+            if("done".equals(status)){app.runOnUiThread(()->pauseBtn.setVisibility(android.view.View.GONE));return msg;}
+            if("error".equals(status)){app.runOnUiThread(()->pauseBtn.setVisibility(android.view.View.GONE));throw new IOException(msg);}
+            final int pct=total>0?(int)(100L*done/total):0;
+            String totStr=total>0?String.format(Locale.ROOT," / %.1f MiB",total/1048576.0):"";
+            final String text="PC ("+mode+"): "+(total>0?pct+"%   ":"")+String.format(Locale.ROOT,"%.1f",done/1048576.0)+totStr+"   "+mbs+" MiB/s";
+            app.runOnUiThread(()->{bar.setProgress(pct);note.setText(text);});
+        }
     }
     String fetch(String link,String name)throws Exception{
         HttpsURLConnection src=source(new URL(link));File tmp=null;
@@ -136,32 +228,13 @@ final class Downloads {
         }finally{src.disconnect();if(tmp!=null)tmp.delete();}
     }
     void list(){
-        if(!ready())return;
-        run(()->{
-            HttpsURLConnection c=app.connect("downloads");
-            ArrayList<String> names=new ArrayList<>(), ids=new ArrayList<>();
-            try{
-                if(!"text/plain".equals(c.getContentType()))throw new IOException("Enable Downloads only on PC and pair again.");
-                try(BufferedReader br=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
-                    for(String line;(line=br.readLine())!=null;){
-                        int tab=line.indexOf('\t');if(tab<1)continue;
-                        ids.add(line.substring(0,tab));names.add(line.substring(tab+1));
-                    }
-                }
-            }finally{c.disconnect();}
-            if(names.isEmpty())return "No HDD downloads yet.";
-            app.runOnUiThread(()->{
-                if(app.isFinishing()||app.isDestroyed())return;
-                new AlertDialog.Builder(app).setTitle("Save a phone copy & open").setItems(names.toArray(new String[0]),(d,index)->{
-                    String name=names.get(index);
-                    pending="item/"+ids.get(index);pendingSession=Main.cookie;
-                    pendingType=MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT));
-                    if(pendingType==null)pendingType="application/octet-stream";
-                    app.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pendingType).putExtra(Intent.EXTRA_TITLE,name),8);
-                }).show();
-            });
-            return names.size()+" files available";
-        });
+        if(ready())new DriveBrowser(app,this).open("downloads","HDD downloads");
+    }
+    void choose(String name,String id){
+        pending="item/"+id;pendingSession=Main.cookie;
+        pendingType=MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT));
+        if(pendingType==null)pendingType="application/octet-stream";
+        app.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pendingType).putExtra(Intent.EXTRA_TITLE,name),8);
     }
     void save(Uri uri){
         if(pending==null||!Main.cookie.equals(pendingSession)){note.setText("Select the file again.");return;}
