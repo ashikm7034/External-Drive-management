@@ -257,10 +257,11 @@ void gameStation(){
   hit(x,y,w,h,200+i);
  }
  auto& cur=gameList[game];
- text(40,y+h+14,W-490,46,cur.name,27,fg,true);
+ text(40,y+h+14,W-590,46,cur.name,27,fg,true);
  S sub=gameNotice.empty()?(cur.addCard?L"Pick any .exe or .lnk to add to Game Station.":(cur.demo?L"Put games in <Drive>:\\Games or click + Add game.":cur.exe)):gameNotice;
- text(40,y+h+60,W-490,28,sub,15,muted);
- button(W-450,y+h+22,126,cur.addCard?L"Browse…":L"Launch",50,true);
+ text(40,y+h+60,W-590,28,sub,15,muted);
+ button(W-560,y+h+22,126,cur.addCard?L"Browse…":L"Launch",50,true);
+ button(W-424,y+h+22,100,L"Set logo",213);
  button(W-314,y+h+22,94,L"Rescan",212);
  button(W-210,y+h+22,170,L"Exit full screen",10);
  text(40,H-50,W-80,32,L"←   →    Browse       •       Enter   Launch (closes open apps if RAM Boost ON)       •       Esc   Exit",15,muted);
@@ -789,6 +790,18 @@ void action(int id){
    if(!p.empty()){saveCustomGame(p);scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Added "+gameDisplayName(p);}
   }else if(id==212){
    scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Scanned Games folders.";
+  }else if(id==213){
+   if(game>=0&&game<int(gameList.size())&&!gameList[game].addCard){
+    S img=pickCustomLogoFile(win);
+    if(!img.empty()){
+     S key=gameList[game].exe.empty()?gameList[game].name:gameList[game].exe;
+     int keep=game;
+     saveCustomLogo(key,img);
+     scanGames(drives,drives.empty()?L"":root());
+     game=std::min(keep,std::max(0,int(gameList.size())-1));
+     gameNotice=L"Updated logo for "+gameList[game].name;
+    }
+   }
   }else if(id==50){
    if(game>=0&&game<int(gameList.size())){
     if(gameList[game].addCard){action(211);return;}

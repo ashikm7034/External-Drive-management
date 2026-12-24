@@ -30,6 +30,59 @@ inline S gamesConfigPath() {
  return join(d, L"games.txt");
 }
 
+inline S gameLogosConfigPath() {
+ wchar_t local[MAX_PATH]{};
+ if (!SHGetSpecialFolderPathW(nullptr, local, CSIDL_LOCAL_APPDATA, TRUE)) return {};
+ S d = join(local, L"DriveX");
+ CreateDirectoryW(d.c_str(), nullptr);
+ return join(d, L"game_logos.txt");
+}
+
+inline S findCustomLogo(const S& exePath, const S& name) {
+ S cfg = gameLogosConfigPath();
+ if (cfg.empty()) return {};
+ std::wifstream in(cfg);
+ S line;
+ while (std::getline(in, line)) {
+  if (!line.empty() && line.back() == L'\r') line.pop_back();
+  size_t bar = line.find(L'|');
+  if (bar == S::npos) continue;
+  S key = line.substr(0, bar), val = line.substr(bar + 1);
+  if ((_wcsicmp(key.c_str(), exePath.c_str()) == 0 || _wcsicmp(key.c_str(), name.c_str()) == 0) && PathFileExistsW(val.c_str()))
+   return val;
+ }
+ return {};
+}
+
+inline void saveCustomLogo(const S& key, const S& logoPath) {
+ S cfg = gameLogosConfigPath();
+ if (cfg.empty() || key.empty() || logoPath.empty()) return;
+ std::vector<S> lines;
+ std::wifstream in(cfg);
+ S line;
+ while (std::getline(in, line)) {
+  if (!line.empty() && line.back() == L'\r') line.pop_back();
+  size_t bar = line.find(L'|');
+  if (bar != S::npos && _wcsicmp(line.substr(0, bar).c_str(), key.c_str()) != 0) lines.push_back(line);
+ }
+ lines.push_back(key + L"|" + logoPath);
+ std::wofstream out(cfg, std::ios::trunc);
+ for (auto& l : lines) out << l << L"\n";
+}
+
+inline S pickCustomLogoFile(HWND owner) {
+ wchar_t buf[MAX_PATH]{};
+ OPENFILENAMEW ofn{};
+ ofn.lStructSize = sizeof(ofn);
+ ofn.hwndOwner = owner;
+ ofn.lpstrFilter = L"Images & Icons (*.png;*.jpg;*.jpeg;*.bmp;*.ico)\0*.png;*.jpg;*.jpeg;*.bmp;*.ico\0All Files (*.*)\0*.*\0";
+ ofn.lpstrFile = buf;
+ ofn.nMaxFile = MAX_PATH;
+ ofn.lpstrTitle = L"Choose custom game logo";
+ ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+ return GetOpenFileNameW(&ofn) ? S(buf) : S{};
+}
+
 inline S freeRamText() {
  MEMORYSTATUSEX ms{ sizeof(ms) };
  if (!GlobalMemoryStatusEx(&ms)) return L"";
@@ -113,6 +166,14 @@ inline Gdiplus::Image* findSteamArt(const S& appId) {
 }
 
 inline void populateGameVisual(GameEntry& e, const S& fallbackExe = L"") {
+ S customLogo = findCustomLogo(e.exe, e.name);
+ if (!customLogo.empty()) {
+  Gdiplus::Image* img = Gdiplus::Image::FromFile(customLogo.c_str());
+  if (img && img->GetLastStatus() == Gdiplus::Ok) e.art = img;
+  else delete img;
+  if (!e.art) e.icon = loadIconFromFile(customLogo, 0);
+  if (e.art || e.icon) return;
+ }
  if (e.appId.empty() && e.exe.find(L"steam://") != S::npos)
   e.appId = extractSteamAppIdFromUrl(e.exe);
 
