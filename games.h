@@ -1,6 +1,7 @@
 #pragma once
 #include <objidl.h>
 #include <gdiplus.h>
+#include <tlhelp32.h>
 
 struct GameEntry {
  S name, exe, dir, appId;
@@ -12,30 +13,82 @@ struct GameEntry {
 
 inline std::vector<GameEntry> gameList;
 inline bool gameBoost = true;
+inline bool musicPlaying = false;
 inline S gameNotice;
+inline S currentMusicPath;
 
-inline void clearGameList() {
- for (auto& g : gameList) {
-  if (g.icon) { DestroyIcon(g.icon); g.icon = nullptr; }
-  if (g.art) { delete g.art; g.art = nullptr; }
- }
- gameList.clear();
+inline S appDataDir() {
+ wchar_t local[MAX_PATH]{};
+ if (!SHGetSpecialFolderPathW(nullptr, local, CSIDL_LOCAL_APPDATA, TRUE)) return {};
+ S d = join(local, L"DriveX");
+ CreateDirectoryW(d.c_str(), nullptr);
+ return d;
 }
 
 inline S gamesConfigPath() {
- wchar_t local[MAX_PATH]{};
- if (!SHGetSpecialFolderPathW(nullptr, local, CSIDL_LOCAL_APPDATA, TRUE)) return {};
- S d = join(local, L"DriveX");
- CreateDirectoryW(d.c_str(), nullptr);
- return join(d, L"games.txt");
+ S d = appDataDir();
+ return d.empty() ? S{} : join(d, L"games.txt");
 }
 
 inline S gameLogosConfigPath() {
- wchar_t local[MAX_PATH]{};
- if (!SHGetSpecialFolderPathW(nullptr, local, CSIDL_LOCAL_APPDATA, TRUE)) return {};
- S d = join(local, L"DriveX");
- CreateDirectoryW(d.c_str(), nullptr);
- return join(d, L"game_logos.txt");
+ S d = appDataDir();
+ return d.empty() ? S{} : join(d, L"game_logos.txt");
+}
+
+inline S exeDirPath() {
+ wchar_t buf[MAX_PATH]{};
+ GetModuleFileNameW(nullptr, buf, MAX_PATH);
+ PathRemoveFileSpecW(buf);
+ return buf;
+}
+
+inline S findAssetFile(const wchar_t* fileName) {
+ S d = appDataDir();
+ if (!d.empty()) {
+  S p = join(d, fileName);
+  if (PathFileExistsW(p.c_str())) return p;
+ }
+ S localAsset = join(join(exeDirPath(), L"assets"), fileName);
+ if (PathFileExistsW(localAsset.c_str())) return localAsset;
+ return {};
+}
+
+inline void stopGameMusic() {
+ if (!musicPlaying) return;
+ PlaySoundW(nullptr, nullptr, 0);
+ mciSendStringW(L"close dxmusic", nullptr, 0, nullptr);
+ musicPlaying = false;
+ currentMusicPath.clear();
+}
+
+inline void playGameMusicFor(const S& gameName) {
+ S track;
+ S d = appDataDir();
+ if (!d.empty() && !gameName.empty()) {
+  S mp3 = join(d, gameName + L".mp3");
+  S wav = join(d, gameName + L".wav");
+  if (PathFileExistsW(mp3.c_str())) track = mp3;
+  else if (PathFileExistsW(wav.c_str())) track = wav;
+ }
+ if (track.empty() && (StrStrIW(gameName.c_str(), L"Spider-Man") || StrStrIW(gameName.c_str(), L"Spiderman")))
+  track = findAssetFile(L"spiderman_theme.wav");
+ if (track.empty()) track = findAssetFile(L"spiderman_theme.wav");
+ if (track.empty()) { stopGameMusic(); return; }
+ if (musicPlaying && _wcsicmp(currentMusicPath.c_str(), track.c_str()) == 0) return;
+
+ stopGameMusic();
+ currentMusicPath = track;
+ const wchar_t* ext = PathFindExtensionW(track.c_str());
+ if (ext && _wcsicmp(ext, L".wav") == 0) {
+  PlaySoundW(track.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT);
+  musicPlaying = true;
+ } else {
+  S cmd = L"open \"" + track + L"\" type mpegvideo alias dxmusic";
+  if (mciSendStringW(cmd.c_str(), nullptr, 0, nullptr) == 0) {
+   mciSendStringW(L"play dxmusic repeat", nullptr, 0, nullptr);
+   musicPlaying = true;
+  }
+ }
 }
 
 inline S findCustomLogo(const S& exePath, const S& name) {
@@ -78,9 +131,17 @@ inline S pickCustomLogoFile(HWND owner) {
  ofn.lpstrFilter = L"Images & Icons (*.png;*.jpg;*.jpeg;*.bmp;*.ico)\0*.png;*.jpg;*.jpeg;*.bmp;*.ico\0All Files (*.*)\0*.*\0";
  ofn.lpstrFile = buf;
  ofn.nMaxFile = MAX_PATH;
- ofn.lpstrTitle = L"Choose custom game logo";
+ ofn.lpstrTitle = L"Choose custom game cover / logo";
  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
  return GetOpenFileNameW(&ofn) ? S(buf) : S{};
+}
+
+inline void clearGameList() {
+ for (auto& g : gameList) {
+  if (g.icon) { DestroyIcon(g.icon); g.icon = nullptr; }
+  if (g.art) { delete g.art; g.art = nullptr; }
+ }
+ gameList.clear();
 }
 
 inline S freeRamText() {
@@ -147,11 +208,13 @@ inline Gdiplus::Image* findSteamArt(const S& appId) {
   if (!PathIsDirectoryW(r)) continue;
   S base = join(r, appId);
   S candidates[] = {
+   join(base, L"library_hero.jpg"),
+   join(base, L"header.jpg"),
    join(base, L"library_600x900.jpg"),
    join(base, L"library_capsule.jpg"),
-   join(base, L"header.jpg"),
-   join(r, appId + L"_library_600x900.jpg"),
+   join(r, appId + L"_library_hero.jpg"),
    join(r, appId + L"_header.jpg"),
+   join(r, appId + L"_library_600x900.jpg"),
    join(r, appId + L"_icon.jpg")
   };
   for (auto& c : candidates) {
@@ -173,6 +236,14 @@ inline void populateGameVisual(GameEntry& e, const S& fallbackExe = L"") {
   else delete img;
   if (!e.art) e.icon = loadIconFromFile(customLogo, 0);
   if (e.art || e.icon) return;
+ }
+ if (StrStrIW(e.name.c_str(), L"Spider-Man") || StrStrIW(e.name.c_str(), L"Spiderman")) {
+  S sp = findAssetFile(L"spiderman2_cover.jpg");
+  if (!sp.empty()) {
+   Gdiplus::Image* img = Gdiplus::Image::FromFile(sp.c_str());
+   if (img && img->GetLastStatus() == Gdiplus::Ok) e.art = img;
+   else delete img;
+  }
  }
  if (e.appId.empty() && e.exe.find(L"steam://") != S::npos)
   e.appId = extractSteamAppIdFromUrl(e.exe);
@@ -387,7 +458,7 @@ inline void scanGames(const std::vector<S>& usbDrives, const S& currentRoot) {
  }
 }
 
-inline bool isProtectedProcess(const wchar_t* exeBase, bool keepSteam) {
+inline bool isProtectedProcess(const wchar_t* exeBase, bool keepLauncher) {
  static const wchar_t* protectedNames[] = {
   L"explorer.exe", L"dwm.exe", L"csrss.exe", L"wininit.exe", L"winlogon.exe",
   L"services.exe", L"lsass.exe", L"smss.exe", L"svchost.exe", L"sihost.exe",
@@ -396,14 +467,30 @@ inline bool isProtectedProcess(const wchar_t* exeBase, bool keepSteam) {
   L"searchhost.exe", L"searchapp.exe", L"textinputhost.exe",
   L"systemsettings.exe", L"securityhealthsystray.exe", L"msmpeng.exe",
   L"conhost.exe", L"windowsterminal.exe", L"cmd.exe", L"powershell.exe",
-  L"pwsh.exe", L"taskmgr.exe", L"drivexshare.exe"
+  L"pwsh.exe", L"taskmgr.exe", L"drivexshare.exe", L"drivex.exe"
  };
  for (auto* p : protectedNames) if (_wcsicmp(exeBase, p) == 0) return true;
- if (keepSteam && (_wcsicmp(exeBase, L"steam.exe") == 0 || _wcsicmp(exeBase, L"epicgameslauncher.exe") == 0)) return true;
+ if (keepLauncher && (_wcsicmp(exeBase, L"steam.exe") == 0 || _wcsicmp(exeBase, L"epicgameslauncher.exe") == 0)) return true;
+ return false;
+}
+
+inline bool isKillableBgApp(const wchar_t* exeBase, bool keepLauncher) {
+ static const wchar_t* apps[] = {
+  L"chrome.exe", L"msedge.exe", L"brave.exe", L"firefox.exe", L"opera.exe",
+  L"discord.exe", L"spotify.exe", L"code.exe", L"slack.exe", L"teams.exe",
+  L"ms-teams.exe", L"onedrive.exe", L"telegram.exe", L"whatsapp.exe",
+  L"vlc.exe", L"notepad.exe", L"obs64.exe", L"overwolf.exe",
+  L"steamwebhelper.exe", L"battlenet.exe", L"eadesktop.exe",
+  L"ubisoftconnect.exe", L"galaxyclient.exe", L"riotclientservices.exe",
+  L"acrobat.exe", L"winword.exe", L"excel.exe", L"powerpnt.exe"
+ };
+ for (auto* a : apps) if (_wcsicmp(exeBase, a) == 0) return true;
+ if (!keepLauncher && (_wcsicmp(exeBase, L"steam.exe") == 0 || _wcsicmp(exeBase, L"epicgameslauncher.exe") == 0)) return true;
  return false;
 }
 
 inline int boostRamForGame(HWND selfWin, bool keepLauncher = false) {
+ stopGameMusic();
  struct BoostCtx {
   DWORD selfPid;
   HWND selfWin;
@@ -441,8 +528,29 @@ inline int boostRamForGame(HWND selfWin, bool keepLauncher = false) {
  }, reinterpret_cast<LPARAM>(&ctx));
 
  for (HWND h : ctx.toClose) PostMessageW(h, WM_CLOSE, 0, 0);
- if (!ctx.toClose.empty()) Sleep(350);
+ if (!ctx.toClose.empty()) Sleep(450);
+
+ int closedCount = int(ctx.pids.size());
+ HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+ if (snap != INVALID_HANDLE_VALUE) {
+  PROCESSENTRY32W pe{ sizeof(pe) };
+  if (Process32FirstW(snap, &pe)) {
+   do {
+    if (pe.th32ProcessID == ctx.selfPid || pe.th32ProcessID == 0) continue;
+    if (isProtectedProcess(pe.szExeFile, keepLauncher)) continue;
+    bool wasWindow = std::find(ctx.pids.begin(), ctx.pids.end(), pe.th32ProcessID) != ctx.pids.end();
+    if (wasWindow || isKillableBgApp(pe.szExeFile, keepLauncher)) {
+     HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+     if (hp) {
+      if (TerminateProcess(hp, 0) && !wasWindow) ++closedCount;
+      CloseHandle(hp);
+     }
+    }
+   } while (Process32NextW(snap, &pe));
+  }
+  CloseHandle(snap);
+ }
 
  SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1));
- return int(ctx.pids.size());
+ return closedCount;
 }

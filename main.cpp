@@ -205,66 +205,66 @@ int rows(){return std::max(1,(H-173)/rowH());}
 void gameStation(){
  if(gameList.empty())scanGames(drives,drives.empty()?L"":root());
  if(game>=int(gameList.size()))game=0;
- rect(0,0,W,H,RGB(13,16,22));
- text(40,22,360,44,L"DriveX    /    Game Station",22,fg,true);
- S ramInfo=freeRamText();
- text(W-560,22,260,44,ramInfo,13,blue,true);
- button(W-290,26,130,gameBoost?L"RAM Boost: ON":L"RAM Boost: OFF",210,gameBoost);
- button(W-150,26,110,L"+ Add game",211);
+ auto& cur=gameList[game];
+ rect(0,0,W,H,RGB(10,13,20));
+ if(cur.art){
+  Gdiplus::Graphics gr(dc);
+  gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+  UINT iw=cur.art->GetWidth(),ih=cur.art->GetHeight();
+  if(iw>0&&ih>0){
+   double sc=std::max(double(W)/iw,double(H)/ih);
+   int dw=int(iw*sc),dh=int(ih*sc),dx=(W-dw)/2,dy=(H-dh)/2;
+   gr.DrawImage(cur.art,dx,dy,dw,dh);
+  }else gr.DrawImage(cur.art,0,0,W,H);
+  Gdiplus::LinearGradientBrush topGrad(Gdiplus::Point(0,0),Gdiplus::Point(0,220),Gdiplus::Color(210,10,13,20),Gdiplus::Color(0,10,13,20));
+  gr.FillRectangle(&topGrad,0,0,W,220);
+  Gdiplus::LinearGradientBrush botGrad(Gdiplus::Point(0,H-280),Gdiplus::Point(0,H),Gdiplus::Color(0,10,13,20),Gdiplus::Color(235,10,13,20));
+  gr.FillRectangle(&botGrad,0,H-280,W,280);
+ }
+ text(44,22,360,40,L"DriveX    /    Game Station",20,fg,true);
+ S ramInfo=freeRamText()+(musicPlaying?L"   •   ♪ Music":L"");
+ text(W-650,22,340,40,ramInfo,13,blue,true);
+ button(W-300,24,136,gameBoost?L"RAM Boost: ON":L"RAM Boost: OFF",210,gameBoost);
+ button(W-154,24,110,L"+ Add game",211);
+
+ // PS5-style top horizontal game switcher row
  int total=int(gameList.size());
- int start=(game/5)*5,count=std::min(5,total-start);
- int w=(W-126)/5,h=std::min(w*3/2,H-265),y=(H-h)/2-22;
+ int start=(game/8)*8,count=std::min(8,total-start);
+ int sz=92,gap=14,rowY=78;
  for(int i=0;i<count;i++){
   int idx=start+i;auto& g=gameList[idx];
-  int x=39+i*(w+12);COLORREF c=g.color;
-  if(idx==game){rect(x-5,y-5,w+10,h+10,fg,12);rect(x-2,y-2,w+4,h+4,bg,10);}
-  rect(x,y,w,h,c,8);
-  text(x+12,y+10,w-24,24,g.addCard?L"ADD":(g.demo?L"DEMO":L"GAME   /   00"+to_wstring(idx+1)),12,g.addCard?fg:bg,true);
-  text(x+10,y+36,w-20,52,g.name,std::max(14,w/7),g.addCard?fg:bg,true);
-  int a=std::min(w-12,h-100);
+  int x=44+i*(sz+gap);
+  if(idx==game){rect(x-4,rowY-4,sz+8,sz+8,fg,16);rect(x-1,rowY-1,sz+2,sz+2,RGB(10,13,20),13);}
+  rect(x,rowY,sz,sz,g.art?RGB(20,24,34):g.color,12);
   if(g.art){
-   int aw=w-20,ah=std::max(60,h-104),ax=x+10,ay=y+92;
    Gdiplus::Graphics gr(dc);
    gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-   gr.DrawImage(g.art,ax,ay,aw,ah);
+   gr.DrawImage(g.art,x+2,rowY+2,sz-4,sz-4);
   }else if(g.icon){
-   int bs=std::min(96,a),bx=x+(w-bs)/2,by=y+94+(h-104-bs)/2;
-   rect(bx-8,by-8,bs+16,bs+16,RGB(25,29,39),18);
-   int isz=std::min(64,bs-8);
-   DrawIconEx(dc,bx+(bs-isz)/2,by+(bs-isz)/2,g.icon,isz,isz,0,nullptr,DI_NORMAL);
+   DrawIconEx(dc,x+(sz-52)/2,rowY+(sz-52)/2,g.icon,52,52,0,nullptr,DI_NORMAL);
   }else if(g.addCard){
-   text(x,y+90,w,h-100,L"+",56,fg,true,true);
+   text(x,rowY,sz,sz,L"+",38,fg,true,true);
   }else{
-   for(int j=0;j<9;j++){
-    int z=a-j*a/10;int left=x+(w-z)/2+(i==1?j*2:0);
-    int top=y+h-a+(a-z)/2-6;
-    COLORREF ink=RGB(25,29,39);
-    if(i==0){
-     if(!j)rect(left+a/4,top,a/2,a/2,RGB(235,61,32),a/2);
-     POINT mountain[]={{left,top+z},{left+z/2,top+z/4},{left+z,top+z}};
-     auto brush=CreateSolidBrush(j%2?c:ink);auto prev=SelectObject(dc,brush);
-     Polygon(dc,mountain,3);SelectObject(dc,prev);DeleteObject(brush);
-    }else if(i==2){
-     POINT slash[]={{x+4+j*w/11,y+h-6},{x+4+j*w/11+w/7,top},{x+4+j*w/11+w/5,top}};
-     auto brush=CreateSolidBrush(ink);auto prev=SelectObject(dc,brush);Polygon(dc,slash,3);SelectObject(dc,prev);DeleteObject(brush);
-    }else if(i==3){
-     int d=a/3-4;rect(x+(w-a)/2+j%3*(d+4),y+h-a+j/3*(d+4),d,d,ink,d);
-    }else if(i==4){
-     int d=w/10;int height=a*(1+(j*5)%9)/10;rect(x+5+j*d,y+h-height-5,d-2,height,ink);
-    }else rect(left,top,z,z,j%2?c:ink,a);
-   }
+   text(x+6,rowY+6,sz-12,sz-12,g.name,13,bg,true,true);
   }
-  hit(x,y,w,h,200+i);
+  hit(x,rowY,sz,sz,200+i);
  }
- auto& cur=gameList[game];
- text(40,y+h+14,W-590,46,cur.name,27,fg,true);
- S sub=gameNotice.empty()?(cur.addCard?L"Pick any .exe or .lnk to add to Game Station.":(cur.demo?L"Put games in <Drive>:\\Games or click + Add game.":cur.exe)):gameNotice;
- text(40,y+h+60,W-590,28,sub,15,muted);
- button(W-560,y+h+22,126,cur.addCard?L"Browse…":L"Launch",50,true);
- button(W-424,y+h+22,100,L"Set logo",213);
- button(W-314,y+h+22,94,L"Rescan",212);
- button(W-210,y+h+22,170,L"Exit full screen",10);
- text(40,H-50,W-80,32,L"←   →    Browse       •       Enter   Launch (closes open apps if RAM Boost ON)       •       Esc   Exit",15,muted);
+ if(!cur.art&&cur.icon){
+  int bx=W/2-70,by=H/2-80;
+  rect(bx-14,by-14,168,168,RGB(22,27,38),28);
+  DrawIconEx(dc,bx+20,by+20,cur.icon,100,100,0,nullptr,DI_NORMAL);
+ }
+
+ // PS5-style bottom hero title & launch bar
+ int barY=H-185;
+ text(44,barY,W-88,52,cur.name,36,fg,true);
+ S sub=gameNotice.empty()?(cur.addCard?L"Pick any .exe, .url, or .lnk to add to Game Station.":(cur.demo?L"Put games in <Drive>:\\Games or click + Add game.":L"Ready to play  •  Launch closes all open apps to free RAM")):gameNotice;
+ text(44,barY+54,W-88,28,sub,15,RGB(205,212,224));
+ button(44,barY+96,156,cur.addCard?L"Browse…":L"Play",50,true);
+ button(212,barY+96,120,L"Set cover",213);
+ button(344,barY+96,104,L"Rescan",212);
+ button(460,barY+96,150,L"Exit full screen",10);
+ text(44,H-36,W-88,26,L"←   →   Switch game     •     Enter   Play (closes open software & frees RAM)     •     Esc   Exit",13,muted);
 }
 struct TransferRow { bool ok=true; S name,info; ULONGLONG size=0; };
 struct TransferInfo {
@@ -720,7 +720,8 @@ void gameSound(int kind){
 }
 void toggle(){
  full=!full;ShowWindow(search,full?SW_HIDE:SW_SHOW);SetFocus(win);
- if(full){scanGames(drives,drives.empty()?L"":root());game=0;gameNotice.clear();gameSound(1);}
+ if(full){scanGames(drives,drives.empty()?L"":root());game=0;gameNotice.clear();gameSound(1);if(!gameList.empty()&&!gameList[0].demo)playGameMusicFor(gameList[0].name);}
+ else{stopGameMusic();clearGameList();}
  if(full){
   GetWindowPlacement(win,&placement);MONITORINFO info{};info.cbSize=sizeof(info);
   GetMonitorInfoW(MonitorFromWindow(win,MONITOR_DEFAULTTONEAREST),&info);
@@ -783,13 +784,13 @@ void action(int id){
  if(id<0)return;
  if(id==10){toggle();return;}
  if(full){
-  if(id>=200&&id<205){int idx=(game/5)*5+(id-200);if(idx<int(gameList.size())){game=idx;gameSound(0);if(gameList[game].addCard)action(211);}}
+  if(id>=200&&id<208){int idx=(game/8)*8+(id-200);if(idx<int(gameList.size())){game=idx;gameSound(0);if(gameList[game].addCard)action(211);else if(!gameList[game].demo)playGameMusicFor(gameList[game].name);}}
   else if(id==210){gameBoost=!gameBoost;gameSound(0);}
   else if(id==211){
    S p=pickAnyGameFile(win);
-   if(!p.empty()){saveCustomGame(p);scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Added "+gameDisplayName(p);}
+   if(!p.empty()){saveCustomGame(p);scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Added "+gameDisplayName(p);if(!gameList.empty()&&!gameList[0].demo)playGameMusicFor(gameList[0].name);}
   }else if(id==212){
-   scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Scanned Games folders.";
+   scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Scanned Games folders.";if(!gameList.empty()&&!gameList[0].demo)playGameMusicFor(gameList[0].name);
   }else if(id==213){
    if(game>=0&&game<int(gameList.size())&&!gameList[game].addCard){
     S img=pickCustomLogoFile(win);
@@ -799,7 +800,7 @@ void action(int id){
      saveCustomLogo(key,img);
      scanGames(drives,drives.empty()?L"":root());
      game=std::min(keep,std::max(0,int(gameList.size())-1));
-     gameNotice=L"Updated logo for "+gameList[game].name;
+     gameNotice=L"Updated cover for "+gameList[game].name;
     }
    }
   }else if(id==50){
@@ -807,11 +808,14 @@ void action(int id){
     if(gameList[game].addCard){action(211);return;}
     if(gameList[game].demo){gameSound(1);message(L"Demo card. Put games in <Drive>:\\Games or click + Add game.");}
     else{
+     stopGameMusic();
      bool isLauncher=gameList[game].exe.find(L"://")!=S::npos||StrStrIW(gameList[game].exe.c_str(),L".url")!=nullptr;
      if(gameBoost){int n=boostRamForGame(win,isLauncher);gameNotice=L"RAM Boost: closed "+to_wstring(n)+L" app(s) • "+freeRamText();}
      gameSound(1);
      const wchar_t* wd=gameList[game].dir.empty()?nullptr:gameList[game].dir.c_str();
-     if((INT_PTR)ShellExecuteW(win,L"open",gameList[game].exe.c_str(),nullptr,wd,SW_SHOWNORMAL)<=32)
+     S target=gameList[game].exe;
+     ShowWindow(win,SW_MINIMIZE);
+     if((INT_PTR)ShellExecuteW(win,L"open",target.c_str(),nullptr,wd,SW_SHOWNORMAL)<=32)
       message(L"Windows could not launch this game.");
     }
    }
@@ -937,7 +941,7 @@ void keys(int k){
  if(k==VK_F11){toggle();return;}
  if(full){
   if(k==VK_ESCAPE)toggle();
-  if(k==VK_LEFT||k==VK_RIGHT){int n=std::max(1,int(gameList.size()));game=(game+(k==VK_LEFT?n-1:1))%n;gameSound(0);}
+  if(k==VK_LEFT||k==VK_RIGHT){int n=std::max(1,int(gameList.size()));game=(game+(k==VK_LEFT?n-1:1))%n;gameSound(0);if(!gameList.empty()&&!gameList[game].demo&&!gameList[game].addCard)playGameMusicFor(gameList[game].name);}
   if(k==VK_RETURN)action(50);repaint();return;
  }
  bool shift=GetKeyState(VK_SHIFT)<0;
