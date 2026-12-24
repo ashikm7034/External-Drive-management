@@ -52,6 +52,7 @@ S label(S r){
 }
 void repaint(){InvalidateRect(win,nullptr,FALSE);}
 #include "selection.h"
+#include "games.h"
 void arrange(){
  view.clear();scroll=0;clearSelection();
  for(int i=0;i<int(files.size());++i){
@@ -202,18 +203,24 @@ void folderIcon(int x,int y,int n,COLORREF=gold,COLORREF=gold){
 int rowH(){return std::max(26,38+zoomLevel*6);}
 int rows(){return std::max(1,(H-173)/rowH());}
 void gameStation(){
+ if(gameList.empty())scanGames(drives,drives.empty()?L"":root());
+ if(game>=int(gameList.size()))game=0;
  rect(0,0,W,H,RGB(13,16,22));
- text(40,22,300,44,L"DriveX    /    Game Station",22,fg,true);
- text(W-270,22,220,44,L"OFFLINE DEMO     •     ESC to exit",13,blue);
- const wchar_t* games[]={L"APEX 86",L"LUNAR",L"ROAR",L"GROVE",L"BLOCK 9"};
- COLORREF colors[]={RGB(255,175,96),RGB(126,179,237),RGB(251,91,70),RGB(110,207,168),RGB(223,217,184)};
+ text(40,22,360,44,L"DriveX    /    Game Station",22,fg,true);
+ S ramInfo=freeRamText();
+ text(W-560,22,260,44,ramInfo,13,blue,true);
+ button(W-290,26,130,gameBoost?L"RAM Boost: ON":L"RAM Boost: OFF",210,gameBoost);
+ button(W-150,26,110,L"+ Add game",211);
+ int total=int(gameList.size());
+ int start=(game/5)*5,count=std::min(5,total-start);
  int w=(W-126)/5,h=std::min(w*3/2,H-265),y=(H-h)/2-22;
- for(int i=0;i<5;i++){
-  int x=39+i*(w+12);COLORREF c=colors[i];
-  if(i==game){rect(x-5,y-5,w+10,h+10,fg,12);rect(x-2,y-2,w+4,h+4,bg,10);}
+ for(int i=0;i<count;i++){
+  int idx=start+i;auto& g=gameList[idx];
+  int x=39+i*(w+12);COLORREF c=g.color;
+  if(idx==game){rect(x-5,y-5,w+10,h+10,fg,12);rect(x-2,y-2,w+4,h+4,bg,10);}
   rect(x,y,w,h,c,8);
-  text(x+12,y+10,w-24,24,L"DX   /   00"+to_wstring(i+1),12,bg,true);
-  text(x+10,y+36,w-20,52,games[i],w/6,bg,true);
+  text(x+12,y+10,w-24,24,g.addCard?L"ADD":(g.demo?L"DEMO":L"GAME   /   00"+to_wstring(idx+1)),12,g.addCard?fg:bg,true);
+  text(x+10,y+36,w-20,52,g.name,std::max(14,w/7),g.addCard?fg:bg,true);
   int a=std::min(w-12,h-100);
   for(int j=0;j<9;j++){
    int z=a-j*a/10;int left=x+(w-z)/2+(i==1?j*2:0);
@@ -235,10 +242,14 @@ void gameStation(){
   }
   hit(x,y,w,h,200+i);
  }
- text(40,y+h+14,W-370,46,games[game],27,fg,true);
- text(40,y+h+60,W-100,28,L"Sample library only. No game files are scanned or launched.",16,muted);
- button(W-220,y+h+22,174,L"Exit full screen",10,true);
- text(40,H-50,W-80,32,L"←   →    Browse       •       Enter   Preview       •       Esc   Return to files",15,muted);
+ auto& cur=gameList[game];
+ text(40,y+h+14,W-490,46,cur.name,27,fg,true);
+ S sub=gameNotice.empty()?(cur.addCard?L"Pick any .exe or .lnk to add to Game Station.":(cur.demo?L"Put games in <Drive>:\\Games or click + Add game.":cur.exe)):gameNotice;
+ text(40,y+h+60,W-490,28,sub,15,muted);
+ button(W-450,y+h+22,126,cur.addCard?L"Browse…":L"Launch",50,true);
+ button(W-314,y+h+22,94,L"Rescan",212);
+ button(W-210,y+h+22,170,L"Exit full screen",10);
+ text(40,H-50,W-80,32,L"←   →    Browse       •       Enter   Launch (closes open apps if RAM Boost ON)       •       Esc   Exit",15,muted);
 }
 struct TransferRow { bool ok=true; S name,info; ULONGLONG size=0; };
 struct TransferInfo {
@@ -694,7 +705,7 @@ void gameSound(int kind){
 }
 void toggle(){
  full=!full;ShowWindow(search,full?SW_HIDE:SW_SHOW);SetFocus(win);
- if(full)gameSound(1);
+ if(full){scanGames(drives,drives.empty()?L"":root());game=0;gameNotice.clear();gameSound(1);}
  if(full){
   GetWindowPlacement(win,&placement);MONITORINFO info{};info.cbSize=sizeof(info);
   GetMonitorInfoW(MonitorFromWindow(win,MONITOR_DEFAULTTONEAREST),&info);
@@ -757,8 +768,25 @@ void action(int id){
  if(id<0)return;
  if(id==10){toggle();return;}
  if(full){
-  if(id>=200 && id<205){game=id-200;gameSound(0);}
-  if(id==50){gameSound(1);message(L"Demo only. No game will launch.");}
+  if(id>=200&&id<205){int idx=(game/5)*5+(id-200);if(idx<int(gameList.size())){game=idx;gameSound(0);if(gameList[game].addCard)action(211);}}
+  else if(id==210){gameBoost=!gameBoost;gameSound(0);}
+  else if(id==211){
+   S p=pickFolder(L"Select game executable (.exe or .lnk)",1);
+   if(!p.empty()){saveCustomGame(p);scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Added "+gameDisplayName(p);}
+  }else if(id==212){
+   scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Scanned Games folders.";
+  }else if(id==50){
+   if(game>=0&&game<int(gameList.size())){
+    if(gameList[game].addCard){action(211);return;}
+    if(gameList[game].demo){gameSound(1);message(L"Demo card. Put games in <Drive>:\\Games or click + Add game.");}
+    else{
+     if(gameBoost){int n=boostRamForGame(win);gameNotice=L"RAM Boost: closed "+to_wstring(n)+L" app(s) • "+freeRamText();}
+     gameSound(1);
+     if((INT_PTR)ShellExecuteW(win,L"open",gameList[game].exe.c_str(),nullptr,gameList[game].dir.c_str(),SW_SHOWNORMAL)<=32)
+      message(L"Windows could not launch this game.");
+    }
+   }
+  }
   repaint();return;
  }
 
@@ -880,7 +908,7 @@ void keys(int k){
  if(k==VK_F11){toggle();return;}
  if(full){
   if(k==VK_ESCAPE)toggle();
-  if(k==VK_LEFT||k==VK_RIGHT){game=(game+(k==VK_LEFT?4:1))%5;gameSound(0);}
+  if(k==VK_LEFT||k==VK_RIGHT){int n=std::max(1,int(gameList.size()));game=(game+(k==VK_LEFT?n-1:1))%n;gameSound(0);}
   if(k==VK_RETURN)action(50);repaint();return;
  }
  bool shift=GetKeyState(VK_SHIFT)<0;
