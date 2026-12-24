@@ -229,35 +229,35 @@ void gameStation(){
 
  // PS5-style top horizontal game switcher row (renders game's separate logo/icon)
  int total=int(gameList.size());
- int start=(game/8)*8,count=std::min(8,total-start);
- int sz=92,gap=14,rowY=78;
+ int start=(game/7)*7,count=std::min(7,total-start);
+ int sz=128,gap=16,rowY=76;
  for(int i=0;i<count;i++){
   int idx=start+i;auto& g=gameList[idx];
   int x=44+i*(sz+gap);
-  if(idx==game){rect(x-4,rowY-4,sz+8,sz+8,fg,16);rect(x-1,rowY-1,sz+2,sz+2,RGB(10,13,20),13);}
-  rect(x,rowY,sz,sz,(g.logo||g.icon||g.art)?RGB(20,24,34):g.color,12);
+  if(idx==game){rect(x-4,rowY-4,sz+8,sz+8,fg,18);rect(x-1,rowY-1,sz+2,sz+2,RGB(10,13,20),15);}
+  rect(x,rowY,sz,sz,(g.logo||g.icon||g.art)?RGB(20,24,34):g.color,14);
   if(g.logo){
    Gdiplus::Graphics gr(dc);
    gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-   gr.DrawImage(g.logo,x+4,rowY+4,sz-8,sz-8);
+   gr.DrawImage(g.logo,x+5,rowY+5,sz-10,sz-10);
   }else if(g.icon){
-   DrawIconEx(dc,x+(sz-52)/2,rowY+(sz-52)/2,g.icon,52,52,0,nullptr,DI_NORMAL);
+   DrawIconEx(dc,x+(sz-84)/2,rowY+(sz-84)/2,g.icon,84,84,0,nullptr,DI_NORMAL);
   }else if(g.art){
    Gdiplus::Graphics gr(dc);
    gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
    gr.DrawImage(g.art,x+2,rowY+2,sz-4,sz-4);
   }else if(g.addCard){
-   text(x,rowY,sz,sz,L"+",38,fg,true,true);
+   text(x,rowY,sz,sz,L"+",48,fg,true,true);
   }else{
-   text(x+6,rowY+6,sz-12,sz-12,g.name,13,bg,true,true);
+   text(x+8,rowY+8,sz-16,sz-16,g.name,15,bg,true,true);
   }
   hit(x,rowY,sz,sz,200+i);
  }
  if(!cur.art&&(cur.logo||cur.icon)){
-  int bx=W/2-70,by=H/2-80;
-  rect(bx-14,by-14,168,168,RGB(22,27,38),28);
-  if(cur.logo){Gdiplus::Graphics gr(dc);gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);gr.DrawImage(cur.logo,bx+12,by+12,116,116);}
-  else DrawIconEx(dc,bx+20,by+20,cur.icon,100,100,0,nullptr,DI_NORMAL);
+  int bx=W/2-90,by=H/2-80;
+  rect(bx-14,by-14,208,208,RGB(22,27,38),32);
+  if(cur.logo){Gdiplus::Graphics gr(dc);gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);gr.DrawImage(cur.logo,bx+14,by+14,152,152);}
+  else DrawIconEx(dc,bx+26,by+26,cur.icon,128,128,0,nullptr,DI_NORMAL);
  }
 
  // PS5-style bottom hero title & launch bar
@@ -790,7 +790,7 @@ void action(int id){
  if(id<0)return;
  if(id==10){toggle();return;}
  if(full){
-  if(id>=200&&id<208){int idx=(game/8)*8+(id-200);if(idx<int(gameList.size())){game=idx;gameSound(0);if(gameList[game].addCard)action(211);}}
+  if(id>=200&&id<207){int idx=(game/7)*7+(id-200);if(idx<int(gameList.size())){game=idx;gameSound(0);if(gameList[game].addCard)action(211);}}
   else if(id==210){gameBoost=!gameBoost;gameSound(0);}
   else if(id==211){
    S p=pickAnyGameFile(win);
