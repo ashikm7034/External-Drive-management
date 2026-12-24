@@ -1,14 +1,26 @@
 #pragma once
+#include <objidl.h>
+#include <gdiplus.h>
 
 struct GameEntry {
- S name, exe, dir;
+ S name, exe, dir, appId;
  bool demo = false, addCard = false;
  COLORREF color = RGB(126, 179, 237);
+ HICON icon = nullptr;
+ Gdiplus::Image* art = nullptr;
 };
 
 inline std::vector<GameEntry> gameList;
 inline bool gameBoost = true;
 inline S gameNotice;
+
+inline void clearGameList() {
+ for (auto& g : gameList) {
+  if (g.icon) { DestroyIcon(g.icon); g.icon = nullptr; }
+  if (g.art) { delete g.art; g.art = nullptr; }
+ }
+ gameList.clear();
+}
 
 inline S gamesConfigPath() {
  wchar_t local[MAX_PATH]{};
@@ -44,7 +56,80 @@ inline S gameDisplayName(const S& pathOrName) {
  return s;
 }
 
-inline void addDetectedGame(const S& exePath, const S& customName = L"") {
+inline HICON loadIconFromFile(const S& path, int idx = 0) {
+ if (path.empty() || !PathFileExistsW(path.c_str())) return nullptr;
+ const wchar_t* ext = PathFindExtensionW(path.c_str());
+ if (ext && _wcsicmp(ext, L".ico") == 0) {
+  HICON h = (HICON)LoadImageW(nullptr, path.c_str(), IMAGE_ICON, 96, 96, LR_LOADFROMFILE);
+  if (h) return h;
+ }
+ HICON large = nullptr;
+ if (ExtractIconExW(path.c_str(), idx, &large, nullptr, 1) > 0 && large) return large;
+ SHFILEINFOW sfi{};
+ if (SHGetFileInfoW(path.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) && sfi.hIcon) return sfi.hIcon;
+ return nullptr;
+}
+
+inline S extractSteamAppIdFromUrl(const S& url) {
+ const wchar_t* p = StrStrIW(url.c_str(), L"steam://rungameid/");
+ if (!p) p = StrStrIW(url.c_str(), L"steam://launch/");
+ if (!p) return {};
+ p = wcschr(p, L'/');
+ while (p && *p == L'/') ++p;
+ if (p) p = wcschr(p, L'/');
+ if (!p) return {};
+ ++p;
+ S id;
+ while (*p >= L'0' && *p <= L'9') id += *p++;
+ return id;
+}
+
+inline Gdiplus::Image* findSteamArt(const S& appId) {
+ if (appId.empty()) return nullptr;
+ static const wchar_t* roots[] = {
+  L"C:\\Program Files (x86)\\Steam\\appcache\\librarycache",
+  L"C:\\Program Files\\Steam\\appcache\\librarycache"
+ };
+ for (auto* r : roots) {
+  if (!PathIsDirectoryW(r)) continue;
+  S base = join(r, appId);
+  S candidates[] = {
+   join(base, L"library_600x900.jpg"),
+   join(base, L"library_capsule.jpg"),
+   join(base, L"header.jpg"),
+   join(r, appId + L"_library_600x900.jpg"),
+   join(r, appId + L"_header.jpg"),
+   join(r, appId + L"_icon.jpg")
+  };
+  for (auto& c : candidates) {
+   if (PathFileExistsW(c.c_str())) {
+    Gdiplus::Image* img = Gdiplus::Image::FromFile(c.c_str());
+    if (img && img->GetLastStatus() == Gdiplus::Ok) return img;
+    delete img;
+   }
+  }
+ }
+ return nullptr;
+}
+
+inline void populateGameVisual(GameEntry& e, const S& fallbackExe = L"") {
+ if (e.appId.empty() && e.exe.find(L"steam://") != S::npos)
+  e.appId = extractSteamAppIdFromUrl(e.exe);
+
+ if (StrStrIW(e.exe.c_str(), L".url")) {
+  wchar_t url[512]{}, iconFile[MAX_PATH]{};
+  GetPrivateProfileStringW(L"InternetShortcut", L"URL", L"", url, 512, e.exe.c_str());
+  if (e.appId.empty()) e.appId = extractSteamAppIdFromUrl(url);
+  GetPrivateProfileStringW(L"InternetShortcut", L"IconFile", L"", iconFile, MAX_PATH, e.exe.c_str());
+  int iconIdx = GetPrivateProfileIntW(L"InternetShortcut", L"IconIndex", 0, e.exe.c_str());
+  if (iconFile[0]) e.icon = loadIconFromFile(iconFile, iconIdx);
+ }
+ if (!e.art && !e.appId.empty()) e.art = findSteamArt(e.appId);
+ if (!e.icon && e.exe.find(L"://") == S::npos) e.icon = loadIconFromFile(e.exe, 0);
+ if (!e.icon && !fallbackExe.empty()) e.icon = loadIconFromFile(fallbackExe, 0);
+}
+
+inline void addDetectedGame(const S& exePath, const S& customName = L"", const S& appId = L"", const S& fallbackExe = L"") {
  if (exePath.empty()) return;
  bool isUri = exePath.find(L"://") != S::npos;
  if (!isUri && !PathFileExistsW(exePath.c_str())) return;
@@ -57,6 +142,7 @@ inline void addDetectedGame(const S& exePath, const S& customName = L"") {
  };
  GameEntry e;
  e.exe = exePath;
+ e.appId = appId;
  if (!isUri) {
   wchar_t dirBuf[MAX_PATH]{};
   lstrcpynW(dirBuf, exePath.c_str(), MAX_PATH);
@@ -65,7 +151,32 @@ inline void addDetectedGame(const S& exePath, const S& customName = L"") {
  }
  e.name = display;
  e.color = palette[gameList.size() % 5];
+ populateGameVisual(e, fallbackExe);
  gameList.push_back(std::move(e));
+}
+
+inline S pickBestExeInFolder(const S& fullPath, const S& folderName) {
+ WIN32_FIND_DATAW gd{};
+ HANDLE gh = FindFirstFileW(join(fullPath, L"*.exe").c_str(), &gd);
+ S bestExe;
+ ULONGLONG bestSize = 0;
+ bool matchedFolder = false;
+ if (gh != INVALID_HANDLE_VALUE) {
+  do {
+   if (gd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+   S fn = gd.cFileName;
+   if (isIgnoredGameExe(fn)) continue;
+   ULONGLONG sz = (ULONGLONG(gd.nFileSizeHigh) << 32) | gd.nFileSizeLow;
+   bool match = StrStrIW(fn.c_str(), folderName.c_str()) != nullptr;
+   if ((match && !matchedFolder) || (match == matchedFolder && sz > bestSize)) {
+    bestExe = join(fullPath, fn);
+    bestSize = sz;
+    matchedFolder = match;
+   }
+  } while (FindNextFileW(gh, &gd));
+  FindClose(gh);
+ }
+ return bestExe;
 }
 
 inline void scanGameFolder(const S& folder) {
@@ -78,26 +189,7 @@ inline void scanGameFolder(const S& folder) {
   if (n == L"." || n == L"..") continue;
   S fullPath = join(folder, n);
   if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-   WIN32_FIND_DATAW gd{};
-   HANDLE gh = FindFirstFileW(join(fullPath, L"*.exe").c_str(), &gd);
-   S bestExe;
-   ULONGLONG bestSize = 0;
-   bool matchedFolder = false;
-   if (gh != INVALID_HANDLE_VALUE) {
-    do {
-     if (gd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-     S fn = gd.cFileName;
-     if (isIgnoredGameExe(fn)) continue;
-     ULONGLONG sz = (ULONGLONG(gd.nFileSizeHigh) << 32) | gd.nFileSizeLow;
-     bool match = StrStrIW(fn.c_str(), n.c_str()) != nullptr;
-     if ((match && !matchedFolder) || (match == matchedFolder && sz > bestSize)) {
-      bestExe = join(fullPath, fn);
-      bestSize = sz;
-      matchedFolder = match;
-     }
-    } while (FindNextFileW(gh, &gd));
-    FindClose(gh);
-   }
+   S bestExe = pickBestExeInFolder(fullPath, n);
    if (!bestExe.empty()) addDetectedGame(bestExe, n);
   } else {
    const wchar_t* ext = PathFindExtensionW(n.c_str());
@@ -134,8 +226,10 @@ inline void scanSteamApps(const S& steamApps) {
   std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   S appid = extractAcfField(content, "appid");
   S name = extractAcfField(content, "name");
+  S installDir = extractAcfField(content, "installdir");
   if (appid.empty() || name.empty() || appid == L"228980") continue;
-  addDetectedGame(L"steam://rungameid/" + appid, name);
+  S fallbackExe = installDir.empty() ? S{} : pickBestExeInFolder(join(join(steamApps, L"common"), installDir), installDir);
+  addDetectedGame(L"steam://rungameid/" + appid, name, appid, fallbackExe);
  } while (FindNextFileW(h, &fd) && gameList.size() < 40);
  FindClose(h);
 }
@@ -187,8 +281,7 @@ inline S pickAnyGameFile(HWND owner) {
 }
 
 inline void scanGames(const std::vector<S>& usbDrives, const S& currentRoot) {
- gameList.clear();
- // 1. Manually added games
+ clearGameList();
  S cfg = gamesConfigPath();
  if (!cfg.empty()) {
   std::wifstream in(cfg);
@@ -198,7 +291,6 @@ inline void scanGames(const std::vector<S>& usbDrives, const S& currentRoot) {
    if (!line.empty()) addDetectedGame(line);
   }
  }
- // 2. External & local Games / Steam / Epic folders
  if (!currentRoot.empty()) {
   scanGameFolder(join(currentRoot, L"Games"));
   scanSteamApps(join(currentRoot, L"SteamLibrary\\steamapps"));
@@ -212,7 +304,6 @@ inline void scanGames(const std::vector<S>& usbDrives, const S& currentRoot) {
  scanGameFolder(L"C:\\Games");
  scanGameFolder(L"D:\\Games");
  scanGameFolder(L"C:\\Program Files\\Epic Games");
- // 3. Desktop game shortcuts (.url from Steam/Epic/etc.)
  scanDesktopGameUrls(CSIDL_DESKTOPDIRECTORY);
  scanDesktopGameUrls(CSIDL_COMMON_DESKTOPDIRECTORY);
 

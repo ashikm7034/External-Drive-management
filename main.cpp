@@ -222,23 +222,37 @@ void gameStation(){
   text(x+12,y+10,w-24,24,g.addCard?L"ADD":(g.demo?L"DEMO":L"GAME   /   00"+to_wstring(idx+1)),12,g.addCard?fg:bg,true);
   text(x+10,y+36,w-20,52,g.name,std::max(14,w/7),g.addCard?fg:bg,true);
   int a=std::min(w-12,h-100);
-  for(int j=0;j<9;j++){
-   int z=a-j*a/10;int left=x+(w-z)/2+(i==1?j*2:0);
-   int top=y+h-a+(a-z)/2-6;
-   COLORREF ink=RGB(25,29,39);
-   if(i==0){
-    if(!j)rect(left+a/4,top,a/2,a/2,RGB(235,61,32),a/2);
-    POINT mountain[]={{left,top+z},{left+z/2,top+z/4},{left+z,top+z}};
-    auto brush=CreateSolidBrush(j%2?c:ink);auto prev=SelectObject(dc,brush);
-    Polygon(dc,mountain,3);SelectObject(dc,prev);DeleteObject(brush);
-   }else if(i==2){
-    POINT slash[]={{x+4+j*w/11,y+h-6},{x+4+j*w/11+w/7,top},{x+4+j*w/11+w/5,top}};
-    auto brush=CreateSolidBrush(ink);auto prev=SelectObject(dc,brush);Polygon(dc,slash,3);SelectObject(dc,prev);DeleteObject(brush);
-   }else if(i==3){
-    int d=a/3-4;rect(x+(w-a)/2+j%3*(d+4),y+h-a+j/3*(d+4),d,d,ink,d);
-   }else if(i==4){
-    int d=w/10;int height=a*(1+(j*5)%9)/10;rect(x+5+j*d,y+h-height-5,d-2,height,ink);
-   }else rect(left,top,z,z,j%2?c:ink,a);
+  if(g.art){
+   int aw=w-20,ah=std::max(60,h-104),ax=x+10,ay=y+92;
+   Gdiplus::Graphics gr(dc);
+   gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+   gr.DrawImage(g.art,ax,ay,aw,ah);
+  }else if(g.icon){
+   int bs=std::min(96,a),bx=x+(w-bs)/2,by=y+94+(h-104-bs)/2;
+   rect(bx-8,by-8,bs+16,bs+16,RGB(25,29,39),18);
+   int isz=std::min(64,bs-8);
+   DrawIconEx(dc,bx+(bs-isz)/2,by+(bs-isz)/2,g.icon,isz,isz,0,nullptr,DI_NORMAL);
+  }else if(g.addCard){
+   text(x,y+90,w,h-100,L"+",56,fg,true,true);
+  }else{
+   for(int j=0;j<9;j++){
+    int z=a-j*a/10;int left=x+(w-z)/2+(i==1?j*2:0);
+    int top=y+h-a+(a-z)/2-6;
+    COLORREF ink=RGB(25,29,39);
+    if(i==0){
+     if(!j)rect(left+a/4,top,a/2,a/2,RGB(235,61,32),a/2);
+     POINT mountain[]={{left,top+z},{left+z/2,top+z/4},{left+z,top+z}};
+     auto brush=CreateSolidBrush(j%2?c:ink);auto prev=SelectObject(dc,brush);
+     Polygon(dc,mountain,3);SelectObject(dc,prev);DeleteObject(brush);
+    }else if(i==2){
+     POINT slash[]={{x+4+j*w/11,y+h-6},{x+4+j*w/11+w/7,top},{x+4+j*w/11+w/5,top}};
+     auto brush=CreateSolidBrush(ink);auto prev=SelectObject(dc,brush);Polygon(dc,slash,3);SelectObject(dc,prev);DeleteObject(brush);
+    }else if(i==3){
+     int d=a/3-4;rect(x+(w-a)/2+j%3*(d+4),y+h-a+j/3*(d+4),d,d,ink,d);
+    }else if(i==4){
+     int d=w/10;int height=a*(1+(j*5)%9)/10;rect(x+5+j*d,y+h-height-5,d-2,height,ink);
+    }else rect(left,top,z,z,j%2?c:ink,a);
+   }
   }
   hit(x,y,w,h,200+i);
  }
