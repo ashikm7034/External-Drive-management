@@ -8,14 +8,13 @@ struct GameEntry {
  bool demo = false, addCard = false;
  COLORREF color = RGB(126, 179, 237);
  HICON icon = nullptr;
+ Gdiplus::Image* logo = nullptr;
  Gdiplus::Image* art = nullptr;
 };
 
 inline std::vector<GameEntry> gameList;
 inline bool gameBoost = true;
-inline bool musicPlaying = false;
 inline S gameNotice;
-inline S currentMusicPath;
 
 inline S appDataDir() {
  wchar_t local[MAX_PATH]{};
@@ -33,6 +32,11 @@ inline S gamesConfigPath() {
 inline S gameLogosConfigPath() {
  S d = appDataDir();
  return d.empty() ? S{} : join(d, L"game_logos.txt");
+}
+
+inline S gameCoversConfigPath() {
+ S d = appDataDir();
+ return d.empty() ? S{} : join(d, L"game_covers.txt");
 }
 
 inline S exeDirPath() {
@@ -53,46 +57,7 @@ inline S findAssetFile(const wchar_t* fileName) {
  return {};
 }
 
-inline void stopGameMusic() {
- if (!musicPlaying) return;
- PlaySoundW(nullptr, nullptr, 0);
- mciSendStringW(L"close dxmusic", nullptr, 0, nullptr);
- musicPlaying = false;
- currentMusicPath.clear();
-}
-
-inline void playGameMusicFor(const S& gameName) {
- S track;
- S d = appDataDir();
- if (!d.empty() && !gameName.empty()) {
-  S mp3 = join(d, gameName + L".mp3");
-  S wav = join(d, gameName + L".wav");
-  if (PathFileExistsW(mp3.c_str())) track = mp3;
-  else if (PathFileExistsW(wav.c_str())) track = wav;
- }
- if (track.empty() && (StrStrIW(gameName.c_str(), L"Spider-Man") || StrStrIW(gameName.c_str(), L"Spiderman")))
-  track = findAssetFile(L"spiderman_theme.wav");
- if (track.empty()) track = findAssetFile(L"spiderman_theme.wav");
- if (track.empty()) { stopGameMusic(); return; }
- if (musicPlaying && _wcsicmp(currentMusicPath.c_str(), track.c_str()) == 0) return;
-
- stopGameMusic();
- currentMusicPath = track;
- const wchar_t* ext = PathFindExtensionW(track.c_str());
- if (ext && _wcsicmp(ext, L".wav") == 0) {
-  PlaySoundW(track.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT);
-  musicPlaying = true;
- } else {
-  S cmd = L"open \"" + track + L"\" type mpegvideo alias dxmusic";
-  if (mciSendStringW(cmd.c_str(), nullptr, 0, nullptr) == 0) {
-   mciSendStringW(L"play dxmusic repeat", nullptr, 0, nullptr);
-   musicPlaying = true;
-  }
- }
-}
-
-inline S findCustomLogo(const S& exePath, const S& name) {
- S cfg = gameLogosConfigPath();
+inline S findMappedImage(const S& cfg, const S& exePath, const S& name) {
  if (cfg.empty()) return {};
  std::wifstream in(cfg);
  S line;
@@ -107,9 +72,8 @@ inline S findCustomLogo(const S& exePath, const S& name) {
  return {};
 }
 
-inline void saveCustomLogo(const S& key, const S& logoPath) {
- S cfg = gameLogosConfigPath();
- if (cfg.empty() || key.empty() || logoPath.empty()) return;
+inline void saveMappedImage(const S& cfg, const S& key, const S& imgPath) {
+ if (cfg.empty() || key.empty() || imgPath.empty()) return;
  std::vector<S> lines;
  std::wifstream in(cfg);
  S line;
@@ -118,12 +82,12 @@ inline void saveCustomLogo(const S& key, const S& logoPath) {
   size_t bar = line.find(L'|');
   if (bar != S::npos && _wcsicmp(line.substr(0, bar).c_str(), key.c_str()) != 0) lines.push_back(line);
  }
- lines.push_back(key + L"|" + logoPath);
+ lines.push_back(key + L"|" + imgPath);
  std::wofstream out(cfg, std::ios::trunc);
  for (auto& l : lines) out << l << L"\n";
 }
 
-inline S pickCustomLogoFile(HWND owner) {
+inline S pickImageFile(HWND owner, const wchar_t* title) {
  wchar_t buf[MAX_PATH]{};
  OPENFILENAMEW ofn{};
  ofn.lStructSize = sizeof(ofn);
@@ -131,7 +95,7 @@ inline S pickCustomLogoFile(HWND owner) {
  ofn.lpstrFilter = L"Images & Icons (*.png;*.jpg;*.jpeg;*.bmp;*.ico)\0*.png;*.jpg;*.jpeg;*.bmp;*.ico\0All Files (*.*)\0*.*\0";
  ofn.lpstrFile = buf;
  ofn.nMaxFile = MAX_PATH;
- ofn.lpstrTitle = L"Choose custom game cover / logo";
+ ofn.lpstrTitle = title;
  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
  return GetOpenFileNameW(&ofn) ? S(buf) : S{};
 }
@@ -139,6 +103,7 @@ inline S pickCustomLogoFile(HWND owner) {
 inline void clearGameList() {
  for (auto& g : gameList) {
   if (g.icon) { DestroyIcon(g.icon); g.icon = nullptr; }
+  if (g.logo) { delete g.logo; g.logo = nullptr; }
   if (g.art) { delete g.art; g.art = nullptr; }
  }
  gameList.clear();
@@ -229,15 +194,14 @@ inline Gdiplus::Image* findSteamArt(const S& appId) {
 }
 
 inline void populateGameVisual(GameEntry& e, const S& fallbackExe = L"") {
- S customLogo = findCustomLogo(e.exe, e.name);
- if (!customLogo.empty()) {
-  Gdiplus::Image* img = Gdiplus::Image::FromFile(customLogo.c_str());
+ // 1. Separate custom cover page (full-screen background)
+ S customCover = findMappedImage(gameCoversConfigPath(), e.exe, e.name);
+ if (!customCover.empty()) {
+  Gdiplus::Image* img = Gdiplus::Image::FromFile(customCover.c_str());
   if (img && img->GetLastStatus() == Gdiplus::Ok) e.art = img;
   else delete img;
-  if (!e.art) e.icon = loadIconFromFile(customLogo, 0);
-  if (e.art || e.icon) return;
  }
- if (StrStrIW(e.name.c_str(), L"Spider-Man") || StrStrIW(e.name.c_str(), L"Spiderman")) {
+ if (!e.art && (StrStrIW(e.name.c_str(), L"Spider-Man") || StrStrIW(e.name.c_str(), L"Spiderman"))) {
   S sp = findAssetFile(L"spiderman2_cover.jpg");
   if (!sp.empty()) {
    Gdiplus::Image* img = Gdiplus::Image::FromFile(sp.c_str());
@@ -245,6 +209,19 @@ inline void populateGameVisual(GameEntry& e, const S& fallbackExe = L"") {
    else delete img;
   }
  }
+
+ // 2. Separate custom tile logo / icon
+ S customLogo = findMappedImage(gameLogosConfigPath(), e.exe, e.name);
+ if (!customLogo.empty()) {
+  const wchar_t* ext = PathFindExtensionW(customLogo.c_str());
+  if (ext && _wcsicmp(ext, L".ico") == 0) e.icon = loadIconFromFile(customLogo, 0);
+  else {
+   Gdiplus::Image* img = Gdiplus::Image::FromFile(customLogo.c_str());
+   if (img && img->GetLastStatus() == Gdiplus::Ok) e.logo = img;
+   else delete img;
+  }
+ }
+
  if (e.appId.empty() && e.exe.find(L"steam://") != S::npos)
   e.appId = extractSteamAppIdFromUrl(e.exe);
 
@@ -254,11 +231,11 @@ inline void populateGameVisual(GameEntry& e, const S& fallbackExe = L"") {
   if (e.appId.empty()) e.appId = extractSteamAppIdFromUrl(url);
   GetPrivateProfileStringW(L"InternetShortcut", L"IconFile", L"", iconFile, MAX_PATH, e.exe.c_str());
   int iconIdx = GetPrivateProfileIntW(L"InternetShortcut", L"IconIndex", 0, e.exe.c_str());
-  if (iconFile[0]) e.icon = loadIconFromFile(iconFile, iconIdx);
+  if (!e.icon && !e.logo && iconFile[0]) e.icon = loadIconFromFile(iconFile, iconIdx);
  }
  if (!e.art && !e.appId.empty()) e.art = findSteamArt(e.appId);
- if (!e.icon && e.exe.find(L"://") == S::npos) e.icon = loadIconFromFile(e.exe, 0);
- if (!e.icon && !fallbackExe.empty()) e.icon = loadIconFromFile(fallbackExe, 0);
+ if (!e.icon && !e.logo && e.exe.find(L"://") == S::npos) e.icon = loadIconFromFile(e.exe, 0);
+ if (!e.icon && !e.logo && !fallbackExe.empty()) e.icon = loadIconFromFile(fallbackExe, 0);
 }
 
 inline void addDetectedGame(const S& exePath, const S& customName = L"", const S& appId = L"", const S& fallbackExe = L"") {
@@ -490,7 +467,6 @@ inline bool isKillableBgApp(const wchar_t* exeBase, bool keepLauncher) {
 }
 
 inline int boostRamForGame(HWND selfWin, bool keepLauncher = false) {
- stopGameMusic();
  struct BoostCtx {
   DWORD selfPid;
   HWND selfWin;
