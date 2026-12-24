@@ -771,7 +771,7 @@ void action(int id){
   if(id>=200&&id<205){int idx=(game/5)*5+(id-200);if(idx<int(gameList.size())){game=idx;gameSound(0);if(gameList[game].addCard)action(211);}}
   else if(id==210){gameBoost=!gameBoost;gameSound(0);}
   else if(id==211){
-   S p=pickFolder(L"Select game executable (.exe or .lnk)",1);
+   S p=pickAnyGameFile(win);
    if(!p.empty()){saveCustomGame(p);scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Added "+gameDisplayName(p);}
   }else if(id==212){
    scanGames(drives,drives.empty()?L"":root());game=0;gameNotice=L"Scanned Games folders.";
@@ -780,9 +780,11 @@ void action(int id){
     if(gameList[game].addCard){action(211);return;}
     if(gameList[game].demo){gameSound(1);message(L"Demo card. Put games in <Drive>:\\Games or click + Add game.");}
     else{
-     if(gameBoost){int n=boostRamForGame(win);gameNotice=L"RAM Boost: closed "+to_wstring(n)+L" app(s) • "+freeRamText();}
+     bool isLauncher=gameList[game].exe.find(L"://")!=S::npos||StrStrIW(gameList[game].exe.c_str(),L".url")!=nullptr;
+     if(gameBoost){int n=boostRamForGame(win,isLauncher);gameNotice=L"RAM Boost: closed "+to_wstring(n)+L" app(s) • "+freeRamText();}
      gameSound(1);
-     if((INT_PTR)ShellExecuteW(win,L"open",gameList[game].exe.c_str(),nullptr,gameList[game].dir.c_str(),SW_SHOWNORMAL)<=32)
+     const wchar_t* wd=gameList[game].dir.empty()?nullptr:gameList[game].dir.c_str();
+     if((INT_PTR)ShellExecuteW(win,L"open",gameList[game].exe.c_str(),nullptr,wd,SW_SHOWNORMAL)<=32)
       message(L"Windows could not launch this game.");
     }
    }

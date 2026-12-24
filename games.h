@@ -45,18 +45,25 @@ inline S gameDisplayName(const S& pathOrName) {
 }
 
 inline void addDetectedGame(const S& exePath, const S& customName = L"") {
- if (exePath.empty() || !PathFileExistsW(exePath.c_str())) return;
- for (auto& g : gameList) if (_wcsicmp(g.exe.c_str(), exePath.c_str()) == 0) return;
+ if (exePath.empty()) return;
+ bool isUri = exePath.find(L"://") != S::npos;
+ if (!isUri && !PathFileExistsW(exePath.c_str())) return;
+ S display = customName.empty() ? gameDisplayName(exePath) : customName;
+ for (auto& g : gameList) {
+  if (_wcsicmp(g.exe.c_str(), exePath.c_str()) == 0 || _wcsicmp(g.name.c_str(), display.c_str()) == 0) return;
+ }
  static const COLORREF palette[] = {
   RGB(255,175,96), RGB(126,179,237), RGB(251,91,70), RGB(110,207,168), RGB(223,217,184)
  };
  GameEntry e;
  e.exe = exePath;
- wchar_t dirBuf[MAX_PATH]{};
- lstrcpynW(dirBuf, exePath.c_str(), MAX_PATH);
- PathRemoveFileSpecW(dirBuf);
- e.dir = dirBuf;
- e.name = customName.empty() ? gameDisplayName(exePath) : customName;
+ if (!isUri) {
+  wchar_t dirBuf[MAX_PATH]{};
+  lstrcpynW(dirBuf, exePath.c_str(), MAX_PATH);
+  PathRemoveFileSpecW(dirBuf);
+  e.dir = dirBuf;
+ }
+ e.name = display;
  e.color = palette[gameList.size() % 5];
  gameList.push_back(std::move(e));
 }
@@ -71,7 +78,6 @@ inline void scanGameFolder(const S& folder) {
   if (n == L"." || n == L"..") continue;
   S fullPath = join(folder, n);
   if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-   // Pick the best .exe inside this game folder (prefer matching folder name, else largest valid .exe)
    WIN32_FIND_DATAW gd{};
    HANDLE gh = FindFirstFileW(join(fullPath, L"*.exe").c_str(), &gd);
    S bestExe;
@@ -95,10 +101,60 @@ inline void scanGameFolder(const S& folder) {
    if (!bestExe.empty()) addDetectedGame(bestExe, n);
   } else {
    const wchar_t* ext = PathFindExtensionW(n.c_str());
-   if (ext && (_wcsicmp(ext, L".exe") == 0 || _wcsicmp(ext, L".lnk") == 0) && !isIgnoredGameExe(n))
+   if (ext && (_wcsicmp(ext, L".exe") == 0 || _wcsicmp(ext, L".lnk") == 0 || _wcsicmp(ext, L".url") == 0) && !isIgnoredGameExe(n))
     addDetectedGame(fullPath);
   }
- } while (FindNextFileW(h, &fd) && gameList.size() < 24);
+ } while (FindNextFileW(h, &fd) && gameList.size() < 40);
+ FindClose(h);
+}
+
+inline S extractAcfField(const std::string& text, const char* key) {
+ std::string pat = std::string("\"") + key + "\"";
+ size_t p = text.find(pat);
+ if (p == std::string::npos) return {};
+ p = text.find('"', p + pat.size());
+ if (p == std::string::npos) return {};
+ size_t q = text.find('"', p + 1);
+ if (q == std::string::npos) return {};
+ std::string val = text.substr(p + 1, q - p - 1);
+ int len = MultiByteToWideChar(CP_UTF8, 0, val.c_str(), int(val.size()), nullptr, 0);
+ S w(len, 0);
+ MultiByteToWideChar(CP_UTF8, 0, val.c_str(), int(val.size()), &w[0], len);
+ return w;
+}
+
+inline void scanSteamApps(const S& steamApps) {
+ if (steamApps.empty() || !PathIsDirectoryW(steamApps.c_str())) return;
+ WIN32_FIND_DATAW fd{};
+ HANDLE h = FindFirstFileW(join(steamApps, L"appmanifest_*.acf").c_str(), &fd);
+ if (h == INVALID_HANDLE_VALUE) return;
+ do {
+  std::ifstream in(join(steamApps, fd.cFileName), std::ios::binary);
+  if (!in) continue;
+  std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  S appid = extractAcfField(content, "appid");
+  S name = extractAcfField(content, "name");
+  if (appid.empty() || name.empty() || appid == L"228980") continue;
+  addDetectedGame(L"steam://rungameid/" + appid, name);
+ } while (FindNextFileW(h, &fd) && gameList.size() < 40);
+ FindClose(h);
+}
+
+inline void scanDesktopGameUrls(int csidl) {
+ wchar_t desk[MAX_PATH]{};
+ if (!SHGetSpecialFolderPathW(nullptr, desk, csidl, FALSE)) return;
+ WIN32_FIND_DATAW fd{};
+ HANDLE h = FindFirstFileW(join(desk, L"*.url").c_str(), &fd);
+ if (h == INVALID_HANDLE_VALUE) return;
+ do {
+  S p = join(desk, fd.cFileName);
+  wchar_t url[512]{};
+  GetPrivateProfileStringW(L"InternetShortcut", L"URL", L"", url, 512, p.c_str());
+  if (StrStrIW(url, L"steam://") || StrStrIW(url, L"com.epicgames.launcher://") ||
+      StrStrIW(url, L"uplay://") || StrStrIW(url, L"battlenet://")) {
+   addDetectedGame(p, gameDisplayName(fd.cFileName));
+  }
+ } while (FindNextFileW(h, &fd) && gameList.size() < 40);
  FindClose(h);
 }
 
@@ -117,8 +173,22 @@ inline void saveCustomGame(const S& exePath) {
  for (auto& l : lines) out << l << L"\n";
 }
 
+inline S pickAnyGameFile(HWND owner) {
+ wchar_t buf[MAX_PATH]{};
+ OPENFILENAMEW ofn{};
+ ofn.lStructSize = sizeof(ofn);
+ ofn.hwndOwner = owner;
+ ofn.lpstrFilter = L"Games & Shortcuts (*.exe;*.url;*.lnk)\0*.exe;*.url;*.lnk\0All Files (*.*)\0*.*\0";
+ ofn.lpstrFile = buf;
+ ofn.nMaxFile = MAX_PATH;
+ ofn.lpstrTitle = L"Select a game (.exe, .url, or .lnk)";
+ ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_NODEREFERENCELINKS;
+ return GetOpenFileNameW(&ofn) ? S(buf) : S{};
+}
+
 inline void scanGames(const std::vector<S>& usbDrives, const S& currentRoot) {
  gameList.clear();
+ // 1. Manually added games
  S cfg = gamesConfigPath();
  if (!cfg.empty()) {
   std::wifstream in(cfg);
@@ -128,8 +198,23 @@ inline void scanGames(const std::vector<S>& usbDrives, const S& currentRoot) {
    if (!line.empty()) addDetectedGame(line);
   }
  }
- if (!currentRoot.empty()) scanGameFolder(join(currentRoot, L"Games"));
- for (auto& d : usbDrives) scanGameFolder(join(d, L"Games"));
+ // 2. External & local Games / Steam / Epic folders
+ if (!currentRoot.empty()) {
+  scanGameFolder(join(currentRoot, L"Games"));
+  scanSteamApps(join(currentRoot, L"SteamLibrary\\steamapps"));
+ }
+ for (auto& d : usbDrives) {
+  scanGameFolder(join(d, L"Games"));
+  scanSteamApps(join(d, L"SteamLibrary\\steamapps"));
+ }
+ scanSteamApps(L"C:\\Program Files (x86)\\Steam\\steamapps");
+ scanSteamApps(L"C:\\Program Files\\Steam\\steamapps");
+ scanGameFolder(L"C:\\Games");
+ scanGameFolder(L"D:\\Games");
+ scanGameFolder(L"C:\\Program Files\\Epic Games");
+ // 3. Desktop game shortcuts (.url from Steam/Epic/etc.)
+ scanDesktopGameUrls(CSIDL_DESKTOPDIRECTORY);
+ scanDesktopGameUrls(CSIDL_COMMON_DESKTOPDIRECTORY);
 
  if (gameList.empty()) {
   const wchar_t* demos[] = { L"APEX 86", L"LUNAR", L"ROAR", L"GROVE", L"BLOCK 9" };
@@ -150,7 +235,7 @@ inline void scanGames(const std::vector<S>& usbDrives, const S& currentRoot) {
  }
 }
 
-inline bool isProtectedProcess(const wchar_t* exeBase) {
+inline bool isProtectedProcess(const wchar_t* exeBase, bool keepSteam) {
  static const wchar_t* protectedNames[] = {
   L"explorer.exe", L"dwm.exe", L"csrss.exe", L"wininit.exe", L"winlogon.exe",
   L"services.exe", L"lsass.exe", L"smss.exe", L"svchost.exe", L"sihost.exe",
@@ -162,16 +247,18 @@ inline bool isProtectedProcess(const wchar_t* exeBase) {
   L"pwsh.exe", L"taskmgr.exe", L"drivexshare.exe"
  };
  for (auto* p : protectedNames) if (_wcsicmp(exeBase, p) == 0) return true;
+ if (keepSteam && (_wcsicmp(exeBase, L"steam.exe") == 0 || _wcsicmp(exeBase, L"epicgameslauncher.exe") == 0)) return true;
  return false;
 }
 
-inline int boostRamForGame(HWND selfWin) {
+inline int boostRamForGame(HWND selfWin, bool keepLauncher = false) {
  struct BoostCtx {
   DWORD selfPid;
   HWND selfWin;
+  bool keepLauncher;
   std::vector<HWND> toClose;
   std::vector<DWORD> pids;
- } ctx{ GetCurrentProcessId(), selfWin, {}, {} };
+ } ctx{ GetCurrentProcessId(), selfWin, keepLauncher, {}, {} };
 
  EnumWindows([](HWND h, LPARAM lp) -> BOOL {
   auto* c = reinterpret_cast<BoostCtx*>(lp);
@@ -193,7 +280,7 @@ inline int boostRamForGame(HWND selfWin) {
   if (!ok) return TRUE;
 
   const wchar_t* base = PathFindFileNameW(exePath);
-  if (isProtectedProcess(base)) return TRUE;
+  if (isProtectedProcess(base, c->keepLauncher)) return TRUE;
 
   c->toClose.push_back(h);
   if (std::find(c->pids.begin(), c->pids.end(), pid) == c->pids.end())
@@ -204,7 +291,6 @@ inline int boostRamForGame(HWND selfWin) {
  for (HWND h : ctx.toClose) PostMessageW(h, WM_CLOSE, 0, 0);
  if (!ctx.toClose.empty()) Sleep(350);
 
- // Trim DriveX's own working set to leave maximum RAM free for the game.
  SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1));
  return int(ctx.pids.size());
 }
