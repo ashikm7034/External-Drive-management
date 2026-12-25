@@ -336,8 +336,8 @@ sealed partial class Session {
     }
     public void ResumeActiveDownload(){
         lock(dlLock){
-            if(dlStatus!="paused"||string.IsNullOrEmpty(dlUrl))return;
-            dlPaused=false;dlCancel=false;dlStatus="running";dlStarted=DateTime.UtcNow.Ticks;dlMsg="Resuming…";
+            if((dlStatus!="paused"&&dlStatus!="error")||string.IsNullOrEmpty(dlUrl))return;
+            dlPaused=false;dlCancel=false;dlStatus="running";dlStarted=DateTime.UtcNow.Ticks;dlMsg="Retrying…";
         }
         if(persist)WriteTransferState();
         StartDownloadWorker(dlDone>0&&!string.IsNullOrEmpty(dlTemp)&&File.Exists(dlTemp));

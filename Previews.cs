@@ -13,7 +13,7 @@ sealed partial class Session {
         return "<div id='dropZone' style='border:1px dashed #3b82f6;border-radius:12px;padding:12px;margin:10px 0'>"+
             "<label style='cursor:pointer;display:block'><b>Drop files here or tap to upload</b> to DriveX Inbox/"+prefix+
             " <input id='pick' data-dir='"+prefix+"' type='file' multiple></label>"+
-            "<progress hidden style='width:100%;margin-top:8px'></progress><button hidden id='cancel'>Cancel upload</button><p role='status'></p></div>"+
+            "<progress hidden style='width:100%;margin-top:8px'></progress><button hidden id='cancel'>Cancel upload</button> <button hidden id='retryFailed'>Retry failed</button><p role='status'></p></div>"+
             "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0'>"+
             "<input id='clipBox' placeholder='Send link, OTP, or text to PC clipboard...' style='flex:1;min-width:180px;padding:8px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc'>"+
             "<button type='button' id='clipSend'>Send text</button>"+
@@ -23,6 +23,7 @@ sealed partial class Session {
     static void Script(Stream stream){
         const string js=@"
 const pick=document.querySelector('#pick'), cancel=document.querySelector('#cancel'),
+    retryBtn=document.querySelector('#retryFailed'),
     bar=document.querySelector('progress'), info=document.querySelector('[role=status]'),
     drop=document.querySelector('#dropZone'), clip=document.querySelector('#clipBox'),
     cSend=document.querySelector('#clipSend'), cGet=document.querySelector('#clipGet');
@@ -40,9 +41,10 @@ async function uploadBatch(list){
     const files=Array.from(list);
     if(!files.length)return;
     pick.disabled=true;bar.hidden=cancel.hidden=false;
+    if(retryBtn)retryBtn.hidden=true;
     const total=files.reduce((s,f)=>s+(f.size||0),0)||1;
     const loaded=new Array(files.length).fill(0);
-    const active=[];let done=0,idx=0,aborted=false;
+    const active=[], failed=[];let done=0,idx=0,aborted=false;
     const t0=performance.now();
     cancel.onclick=()=>{aborted=true;active.forEach(x=>x.abort());};
     const update=()=>{
@@ -54,24 +56,33 @@ async function uploadBatch(list){
     async function worker(){
         while(idx<files.length&&!aborted){
             const i=idx++, file=files[i];
-            await new Promise((resolve,reject)=>{
-                const x=new XMLHttpRequest();active.push(x);
-                x.open('POST','/upload');
-                x.setRequestHeader('X-DriveX-Path',btoa(String.fromCharCode(...new TextEncoder().encode(pick.dataset.dir+file.name))));
-                x.upload.onprogress=e=>{loaded[i]=e.loaded;update();};
-                x.onload=()=>{loaded[i]=file.size||0;x.status===201?resolve():reject('Check access and free space.');};
-                x.onerror=()=>reject('Connection lost.');
-                x.onabort=()=>reject('Cancelled.');
-                x.send(file);
-            });
-            done++;update();
+            try{
+                await new Promise((resolve,reject)=>{
+                    const x=new XMLHttpRequest();active.push(x);
+                    x.open('POST','/upload');
+                    x.setRequestHeader('X-DriveX-Path',btoa(String.fromCharCode(...new TextEncoder().encode(pick.dataset.dir+file.name))));
+                    x.upload.onprogress=e=>{loaded[i]=e.loaded;update();};
+                    x.onload=()=>{loaded[i]=file.size||0;x.status===201?resolve():reject('Failed');};
+                    x.onerror=()=>reject('Connection lost.');
+                    x.onabort=()=>reject('Cancelled.');
+                    x.send(file);
+                });
+                done++;
+            }catch(e){
+                failed.push(file);
+            }
+            update();
         }
     }
     try{
         await Promise.all(Array.from({length:Math.min(3,files.length)},worker));
-        info.textContent=done+' saved fast! Refresh to see new files.';
-    }catch(e){info.textContent=done+' confirmed. '+e;}
-    finally{pick.value='';pick.disabled=false;bar.hidden=cancel.hidden=true;cancel.onclick=null;}
+        if(failed.length){
+            info.textContent=done+' saved, '+failed.length+' failed.';
+            if(retryBtn){retryBtn.textContent='Retry failed ('+failed.length+')';retryBtn.hidden=false;retryBtn.onclick=()=>uploadBatch(failed);}
+        }else{
+            info.textContent=done+' saved fast! Refresh to see new files.';
+        }
+    }finally{pick.value='';pick.disabled=false;bar.hidden=cancel.hidden=true;cancel.onclick=null;}
 }
 pick.onchange=()=>uploadBatch(pick.files);
 if(drop){

@@ -366,11 +366,12 @@ void content(){
    S badge=tr.dlSplits>1?(to_wstring(tr.dlSplits)+L" SPLITS"):L"1 STREAM";
    COLORREF stCol=tr.dlStatus==L"running"?blue:tr.dlStatus==L"paused"?gold:tr.dlStatus==L"done"?mint:coral;
    S stTxt=tr.dlStatus==L"running"?L"DOWNLOADING":tr.dlStatus==L"paused"?L"PAUSED":tr.dlStatus==L"done"?L"COMPLETE":L"ERROR";
-   bool canCtrl=(tr.dlStatus==L"running"||tr.dlStatus==L"paused");
+   bool canCtrl=(tr.dlStatus==L"running"||tr.dlStatus==L"paused"||tr.dlStatus==L"error");
    rect(x+lw-(canCtrl?406:224),y+10,96,22,card,11);text(x+lw-(canCtrl?406:224),y+10,96,22,badge,11,blue,true,true);
    rect(x+lw-(canCtrl?302:120),y+10,104,22,card,11);text(x+lw-(canCtrl?302:120),y+10,104,22,stTxt,11,stCol,true,true);
    if(canCtrl){
-    rect(x+lw-190,y+8,84,26,blue,6);text(x+lw-190,y+8,84,26,tr.dlStatus==L"paused"?L"Resume":L"Pause",12,RGB(20,20,20),true,true);hit(x+lw-190,y+8,84,26,45);
+    S btnTxt=tr.dlStatus==L"error"?L"Retry":(tr.dlStatus==L"paused"?L"Resume":L"Pause");
+    rect(x+lw-190,y+8,84,26,blue,6);text(x+lw-190,y+8,84,26,btnTxt,12,RGB(20,20,20),true,true);hit(x+lw-190,y+8,84,26,45);
     rect(x+lw-98,y+8,82,26,RGB(64,30,30),6);text(x+lw-98,y+8,82,26,L"Cancel",12,coral,true,true);hit(x+lw-98,y+8,82,26,46);
    }
    int pct=tr.dlTotal?int(std::min<ULONGLONG>(100,100ULL*tr.dlDone/tr.dlTotal)):(tr.dlStatus==L"done"?100:0);
@@ -867,7 +868,7 @@ void action(int id){
    S cp=join(join(local,L"DriveX"),L"dl_cmd.txt");
    auto tr=readTransfer();
    std::ofstream out(cp,std::ios::binary);
-   if(out)out<<(id==46?"cancel":(tr.dlStatus==L"paused"?"resume":"pause"));
+   if(out)out<<(id==46?"cancel":((tr.dlStatus==L"paused"||tr.dlStatus==L"error")?"resume":"pause"));
   }
   repaint();return;
  }
