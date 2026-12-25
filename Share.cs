@@ -191,7 +191,7 @@ sealed partial class Session : IDisposable {
     }
     void Serve(TcpClient client){
         client.ReceiveTimeout=30000;client.SendTimeout=30000;client.NoDelay=true;
-        client.ReceiveBufferSize=524288;client.SendBufferSize=524288;
+        client.ReceiveBufferSize=2097152;client.SendBufferSize=2097152;
         using(var stream=new SslStream(client.GetStream(),false)){
             stream.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
             try{
@@ -210,6 +210,8 @@ sealed partial class Session : IDisposable {
                 string v=c.Trim();if(v.StartsWith("__Host-dx=",StringComparison.Ordinal))token=v.Substring(10);
             }
             if(req[0]=="POST"&&req[1]=="/upload"){Upload(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/upload-part"){UploadPart(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/upload-finish"){UploadFinish(stream,headers,token);return;}
             if(req[0]=="POST"&&req[1]=="/clipboard"){SetClipboard(stream,headers,token);return;}
             if(req[0]=="POST"&&req[1]=="/download"){DownloadFromUrl(stream,headers,token);return;}
             if(req[0]=="POST"&&req[1]=="/download-pause"){PauseDownload(stream,token);return;}

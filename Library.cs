@@ -100,7 +100,7 @@ sealed partial class Session {
         Headers(stream,partial?"206 Partial Content":"200 OK",Mime(file),count,extra);
         if(count<=0)return;
         input.Position=start;
-        byte[] buf=new byte[524288];
+        byte[] buf=new byte[2097152];
         long left=count;
         while(left>0){
             int n=input.Read(buf,0,(int)Math.Min(buf.Length,left));
@@ -185,17 +185,19 @@ sealed partial class Session {
         long lastTick=Environment.TickCount;
         string savedPath="";string failReason="";
         try{
-            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,524288,FileOptions.SequentialScan)){
-                byte[] buffer=new byte[524288];
+            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,2097152,FileOptions.SequentialScan)){
+                byte[] buffer=new byte[2097152];
+                long sinceValid=0;
                 while(length>0){
                     int n=stream.Read(buffer,0,(int)Math.Min(buffer.Length,length));
-                    if(n==0||!Valid(token))throw new IOException("Connection interrupted");
+                    if(n==0)throw new IOException("Connection interrupted");
+                    sinceValid+=n;
+                    if(sinceValid>=1048576){sinceValid=0;if(!Valid(token))throw new IOException("Connection interrupted");}
                     output.Write(buffer,0,n);length-=n;
                     System.Threading.Interlocked.Add(ref upDone,n);
                     int now=Environment.TickCount;
-                    if(persist&&unchecked(now-lastTick)>=250){lastTick=now;WriteTransferState();}
+                    if(persist&&unchecked(now-lastTick)>=500){lastTick=now;WriteTransferState();}
                 }
-                output.Flush(true);
             }
             if(!Valid(token))throw new IOException("Session expired");
             CheckDrive(dir);
@@ -212,6 +214,74 @@ sealed partial class Session {
             AddTransferLog("FAIL",parts[parts.Length-1],totalLen,failReason);
             throw;
         }finally{lock(dlLock){if(upActive>0)upActive--;}if(persist)WriteTransferState();if(File.Exists(temp))File.Delete(temp);}
+        Send(stream,"201 Created","Saved to DriveX Inbox");
+    }
+    string ResolveUploadTarget(string relative,out string dir){
+        string[] parts=relative.Split('/');
+        if(downloadsOnly&&(parts.Length!=2||parts[0]!="Downloads"))throw new IOException("Downloads only");
+        if(parts.Length>32)throw new IOException();
+        foreach(var part in parts)Part(part);
+        CheckDrive(drive);
+        dir=drive;
+        for(int i=-1;i<parts.Length-1;i++){
+            dir=Path.Combine(dir,i<0?"DriveX Inbox":parts[i]);
+            Directory.CreateDirectory(dir);CheckDrive(dir);
+        }
+        return Path.Combine(dir,parts[parts.Length-1]);
+    }
+    void UploadPart(Stream stream,Dictionary<string,string> headers,string token){
+        if(!canUpload||drive==null||!Valid(token)||!headers.ContainsKey("X-DriveX-Path")||!headers.ContainsKey("X-DriveX-Id")||!headers.ContainsKey("X-DriveX-Offset")){
+            Send(stream,"403 Forbidden","Invalid upload part");return;
+        }
+        long length=long.Parse(headers["Content-Length"]);
+        long offset=long.Parse(headers["X-DriveX-Offset"]);
+        long totalLen=headers.ContainsKey("X-DriveX-Total")?long.Parse(headers["X-DriveX-Total"]):(offset+length);
+        string partId=Part(headers["X-DriveX-Id"]);
+        string relative=Encoding.UTF8.GetString(Convert.FromBase64String(headers["X-DriveX-Path"]));
+        string dir;string dest=ResolveUploadTarget(relative,out dir);
+        string temp=Path.Combine(dir,"dxp_"+partId+".part");
+        lock(dlLock){
+            if(upActive==0){upDone=0;upTotal=totalLen;upStarted=DateTime.UtcNow.Ticks;upFile=Path.GetFileName(dest);}
+            upActive++;
+        }
+        long lastTick=Environment.TickCount;
+        try{
+            using(var output=new FileStream(temp,FileMode.OpenOrCreate,FileAccess.Write,FileShare.ReadWrite,2097152,FileOptions.RandomAccess)){
+                output.Position=offset;
+                byte[] buffer=new byte[2097152];
+                while(length>0){
+                    int n=stream.Read(buffer,0,(int)Math.Min(buffer.Length,length));
+                    if(n==0)throw new IOException("Connection interrupted");
+                    output.Write(buffer,0,n);length-=n;
+                    System.Threading.Interlocked.Add(ref upDone,n);
+                    int now=Environment.TickCount;
+                    if(persist&&unchecked(now-lastTick)>=500){lastTick=now;WriteTransferState();}
+                }
+            }
+        }finally{lock(dlLock){if(upActive>0)upActive--;}if(persist)WriteTransferState();}
+        Send(stream,"200 OK","Part saved");
+    }
+    void UploadFinish(Stream stream,Dictionary<string,string> headers,string token){
+        if(!canUpload||drive==null||!Valid(token)||!headers.ContainsKey("X-DriveX-Path")||!headers.ContainsKey("X-DriveX-Id")){
+            Send(stream,"403 Forbidden","Invalid finish");return;
+        }
+        string partId=Part(headers["X-DriveX-Id"]);
+        string relative=Encoding.UTF8.GetString(Convert.FromBase64String(headers["X-DriveX-Path"]));
+        string dir;string dest=ResolveUploadTarget(relative,out dir);
+        string temp=Path.Combine(dir,"dxp_"+partId+".part");
+        if(!File.Exists(temp)){Send(stream,"404 Not Found","Missing part file");return;}
+        long totalLen=new FileInfo(temp).Length;
+        CheckDrive(dir);
+        string savedPath="";
+        lock(indexGate){
+            string final=dest;
+            for(int i=1;File.Exists(final)||Directory.Exists(final);i++)
+                final=Path.Combine(dir,Path.GetFileNameWithoutExtension(dest)+" ("+i+")"+Path.GetExtension(dest));
+            File.Move(temp,final);
+            savedPath=final;
+        }
+        AddTransferLog("OK",Path.GetFileName(savedPath),totalLen,savedPath);
+        if(persist)WriteTransferState();
         Send(stream,"201 Created","Saved to DriveX Inbox");
     }
     static bool IsPublicAddress(IPAddress a){

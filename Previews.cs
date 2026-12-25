@@ -53,20 +53,48 @@ async function uploadBatch(list){
         const rate=sum*1000/Math.max(1,performance.now()-t0)/1048576;
         info.textContent=done+' / '+files.length+' done  ·  '+rate.toFixed(1)+' MiB/s';
     };
+    async function sendOne(file,i){
+        const pathB64=btoa(String.fromCharCode(...new TextEncoder().encode(pick.dataset.dir+file.name)));
+        if(file.size<=8*1048576){
+            return new Promise((resolve,reject)=>{
+                const x=new XMLHttpRequest();active.push(x);
+                x.open('POST','/upload');
+                x.setRequestHeader('X-DriveX-Path',pathB64);
+                x.upload.onprogress=e=>{loaded[i]=e.loaded;update();};
+                x.onload=()=>{loaded[i]=file.size||0;x.status===201?resolve():reject('Failed');};
+                x.onerror=()=>reject('Connection lost.');
+                x.onabort=()=>reject('Cancelled.');
+                x.send(file);
+            });
+        }
+        const id=Math.random().toString(36).slice(2)+Date.now().toString(36);
+        const parts=4, chunk=Math.ceil(file.size/parts), partLoaded=new Array(parts).fill(0);
+        await Promise.all(Array.from({length:parts},(_,p)=>{
+            const start=p*chunk, end=Math.min(file.size,start+chunk);
+            if(start>=end)return Promise.resolve();
+            return new Promise((resolve,reject)=>{
+                const x=new XMLHttpRequest();active.push(x);
+                x.open('POST','/upload-part');
+                x.setRequestHeader('X-DriveX-Path',pathB64);
+                x.setRequestHeader('X-DriveX-Id',id);
+                x.setRequestHeader('X-DriveX-Offset',String(start));
+                x.setRequestHeader('X-DriveX-Total',String(file.size));
+                x.upload.onprogress=e=>{partLoaded[p]=e.loaded;loaded[i]=partLoaded.reduce((a,b)=>a+b,0);update();};
+                x.onload=()=>{partLoaded[p]=end-start;loaded[i]=partLoaded.reduce((a,b)=>a+b,0);x.status===200?resolve():reject('Part failed');};
+                x.onerror=()=>reject('Connection lost.');
+                x.onabort=()=>reject('Cancelled.');
+                x.send(file.slice(start,end));
+            });
+        }));
+        const fin=await fetch('/upload-finish',{method:'POST',headers:{'X-DriveX-Path':pathB64,'X-DriveX-Id':id}});
+        if(fin.status!==201)throw 'Finish failed';
+        loaded[i]=file.size;
+    }
     async function worker(){
         while(idx<files.length&&!aborted){
             const i=idx++, file=files[i];
             try{
-                await new Promise((resolve,reject)=>{
-                    const x=new XMLHttpRequest();active.push(x);
-                    x.open('POST','/upload');
-                    x.setRequestHeader('X-DriveX-Path',btoa(String.fromCharCode(...new TextEncoder().encode(pick.dataset.dir+file.name))));
-                    x.upload.onprogress=e=>{loaded[i]=e.loaded;update();};
-                    x.onload=()=>{loaded[i]=file.size||0;x.status===201?resolve():reject('Failed');};
-                    x.onerror=()=>reject('Connection lost.');
-                    x.onabort=()=>reject('Cancelled.');
-                    x.send(file);
-                });
+                await sendOne(file,i);
                 done++;
             }catch(e){
                 failed.push(file);
@@ -75,7 +103,7 @@ async function uploadBatch(list){
         }
     }
     try{
-        await Promise.all(Array.from({length:Math.min(3,files.length)},worker));
+        await Promise.all(Array.from({length:Math.min(6,files.length)},worker));
         if(failed.length){
             info.textContent=done+' saved, '+failed.length+' failed.';
             if(retryBtn){retryBtn.textContent='Retry failed ('+failed.length+')';retryBtn.hidden=false;retryBtn.onclick=()=>uploadBatch(failed);}
