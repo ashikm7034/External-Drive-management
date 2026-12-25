@@ -210,6 +210,7 @@ sealed partial class Session : IDisposable {
                 string v=c.Trim();if(v.StartsWith("__Host-dx=",StringComparison.Ordinal))token=v.Substring(10);
             }
             if(req[0]=="POST"&&req[1]=="/upload"){Upload(stream,headers,token);return;}
+            if(req[0]=="POST"&&req[1]=="/clipboard"){SetClipboard(stream,headers,token);return;}
             if(req[0]=="POST"&&req[1]=="/download"){DownloadFromUrl(stream,headers,token);return;}
             if(req[0]=="POST"&&req[1]=="/download-pause"){PauseDownload(stream,token);return;}
             if(req[0]=="POST"&&req[1]=="/download-resume"){ResumeDownload(stream,token);return;}
@@ -256,6 +257,8 @@ sealed partial class Session : IDisposable {
                 Send(stream,"200 OK",Form(Login));return;
             }
             if(req[1]=="/ping"){byte[] ok=Encoding.ASCII.GetBytes("ok");Headers(stream,"200 OK","text/plain",ok.Length,"");stream.Write(ok,0,ok.Length);return;}
+            if(req[1]=="/clipboard"){GetClipboard(stream);return;}
+            if(drive!=null&&req[1].StartsWith("/zip/",StringComparison.Ordinal)){ZipFolder(stream,req[1].Substring(5),token);return;}
             if(drive!=null&&req[1]=="/download-status"){DownloadStatus(stream);return;}
             if(canUpload&&drive!=null&&req[1]=="/send.js"){Script(stream);return;}
             if(drive!=null&&req[1].StartsWith("/thumb/",StringComparison.Ordinal)){Thumbnails(stream,req[1].Substring(7),token);return;}
@@ -355,6 +358,8 @@ sealed partial class ShareWindow : Form {
                     if(!mk.Contains("201 Created"))return 34;
                     Directory.Delete(Path.Combine(root,"testdir"));
                     if(!Request(s,"GET","/download-status","",cookie).Contains("idle\t"))return 35;
+                    if(!Request(s,"POST","/clipboard","dx-clip-test",cookie).Contains("Copied"))return 36;
+                    if(!Request(s,"GET","/clipboard","",cookie).Contains("dx-clip-test"))return 37;
                     if(!listing.Contains("/send.js")||!Request(s,"GET","/send.js","",cookie).Contains("XMLHttpRequest"))return 29;
                     string photo=Path.Combine(root,"thumb.png");
                     try{

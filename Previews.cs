@@ -10,44 +10,75 @@ sealed partial class Session {
     string WebUpload(){
         if(!canUpload)return "<p>Read only</p>";
         string prefix=downloadsOnly?"Downloads/":"";
-        return "<label>Upload to DriveX Inbox/"+prefix+"<input id='pick' data-dir='"+prefix+"' type='file' multiple></label>"+
-            "<progress hidden></progress><button hidden id='cancel'>Cancel upload</button><p role='status'></p><script defer src='/send.js'></script>";
+        return "<div id='dropZone' style='border:1px dashed #3b82f6;border-radius:12px;padding:12px;margin:10px 0'>"+
+            "<label style='cursor:pointer;display:block'><b>Drop files here or tap to upload</b> to DriveX Inbox/"+prefix+
+            " <input id='pick' data-dir='"+prefix+"' type='file' multiple></label>"+
+            "<progress hidden style='width:100%;margin-top:8px'></progress><button hidden id='cancel'>Cancel upload</button><p role='status'></p></div>"+
+            "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0'>"+
+            "<input id='clipBox' placeholder='Send link, OTP, or text to PC clipboard...' style='flex:1;min-width:180px;padding:8px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc'>"+
+            "<button type='button' id='clipSend'>Send text</button>"+
+            "<button type='button' id='clipGet'>Get PC clipboard</button>"+
+            "</div><script defer src='/send.js'></script>";
     }
     static void Script(Stream stream){
         const string js=@"
 const pick=document.querySelector('#pick'), cancel=document.querySelector('#cancel'),
-    bar=document.querySelector('progress'), info=document.querySelector('[role=status]');
-pick.onchange=async()=>{
-    const files=Array.from(pick.files);
+    bar=document.querySelector('progress'), info=document.querySelector('[role=status]'),
+    drop=document.querySelector('#dropZone'), clip=document.querySelector('#clipBox'),
+    cSend=document.querySelector('#clipSend'), cGet=document.querySelector('#clipGet');
+if(cSend)cSend.onclick=async()=>{
+    if(!clip.value)return;
+    const r=await fetch('/clipboard',{method:'POST',body:clip.value});
+    info.textContent=await r.text();
+};
+if(cGet)cGet.onclick=async()=>{
+    const r=await fetch('/clipboard');
+    clip.value=await r.text();
+    try{await navigator.clipboard.writeText(clip.value);info.textContent='Copied PC clipboard!';}catch{info.textContent='Loaded PC text.';}
+};
+async function uploadBatch(list){
+    const files=Array.from(list);
     if(!files.length)return;
-    pick.disabled=true;
-    bar.hidden=cancel.hidden=false;
-    let done=0;
-    try{
-        for(const file of files){
-            bar.max=file.size||1;bar.value=0;
-            info.textContent=(done+1)+' / '+files.length+'  '+file.name;
+    pick.disabled=true;bar.hidden=cancel.hidden=false;
+    const total=files.reduce((s,f)=>s+(f.size||0),0)||1;
+    const loaded=new Array(files.length).fill(0);
+    const active=[];let done=0,idx=0,aborted=false;
+    const t0=performance.now();
+    cancel.onclick=()=>{aborted=true;active.forEach(x=>x.abort());};
+    const update=()=>{
+        const sum=loaded.reduce((a,b)=>a+b,0);
+        bar.max=total;bar.value=sum;
+        const rate=sum*1000/Math.max(1,performance.now()-t0)/1048576;
+        info.textContent=done+' / '+files.length+' done  ·  '+rate.toFixed(1)+' MiB/s';
+    };
+    async function worker(){
+        while(idx<files.length&&!aborted){
+            const i=idx++, file=files[i];
             await new Promise((resolve,reject)=>{
-                const x=new XMLHttpRequest(),start=performance.now();
+                const x=new XMLHttpRequest();active.push(x);
                 x.open('POST','/upload');
                 x.setRequestHeader('X-DriveX-Path',btoa(String.fromCharCode(...new TextEncoder().encode(pick.dataset.dir+file.name))));
-                x.upload.onprogress=e=>{
-                    bar.value=e.loaded;
-                    const rate=e.loaded*1000/Math.max(1,performance.now()-start)/1048576;
-                    info.textContent=(done+1)+' / '+files.length+'  '+file.name+'  '+rate.toFixed(1)+' MiB/s';
-                };
-                x.onload=()=>x.status===201?resolve():reject('Check access and free space.');
+                x.upload.onprogress=e=>{loaded[i]=e.loaded;update();};
+                x.onload=()=>{loaded[i]=file.size||0;x.status===201?resolve():reject('Check access and free space.');};
                 x.onerror=()=>reject('Connection lost.');
                 x.onabort=()=>reject('Cancelled.');
-                cancel.onclick=()=>x.abort();
                 x.send(file);
             });
-            done++;
+            done++;update();
         }
-        info.textContent=done+' saved. Refresh to see new files.';
+    }
+    try{
+        await Promise.all(Array.from({length:Math.min(3,files.length)},worker));
+        info.textContent=done+' saved fast! Refresh to see new files.';
     }catch(e){info.textContent=done+' confirmed. '+e;}
     finally{pick.value='';pick.disabled=false;bar.hidden=cancel.hidden=true;cancel.onclick=null;}
-};";
+}
+pick.onchange=()=>uploadBatch(pick.files);
+if(drop){
+    drop.ondragover=e=>{e.preventDefault();drop.style.background='#1e293b';};
+    drop.ondragleave=()=>{drop.style.background='';};
+    drop.ondrop=e=>{e.preventDefault();drop.style.background='';if(e.dataTransfer&&e.dataTransfer.files)uploadBatch(e.dataTransfer.files);};
+}";
         var data=Encoding.UTF8.GetBytes(js);
         Headers(stream,"200 OK","text/javascript",data.Length,"");stream.Write(data,0,data.Length);
     }
@@ -60,7 +91,8 @@ pick.onchange=async()=>{
     }
     string FileLink(string file,string id,bool folder=false){
         string icon=folder?"📁 ":Photo(file)?"<img width=58 height=48 style='object-fit:contain;vertical-align:middle;margin-right:12px' loading=lazy alt='' src='/thumb/"+id+"'>":"↓ ";
-        return "<a href='/item/"+id+"'>"+icon+Html(Path.GetFileName(file))+"</a>";
+        string zip=folder?" <a href='/zip/"+id+"' style='font-size:12px;opacity:.8;margin-left:8px'>[ZIP]</a>":"";
+        return "<div style='display:flex;align-items:center'><a style='flex:1' href='/item/"+id+"'>"+icon+Html(Path.GetFileName(file))+"</a>"+zip+"</div>";
     }
     string Node(string id){
         string file;

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Collections.Generic;
 using System.Text;
 using System.Net;
@@ -637,5 +638,80 @@ sealed partial class Session {
                 if(!keepPart&&File.Exists(temp))try{File.Delete(temp);}catch{}
             }
         }){IsBackground=true}.Start();
+    }
+    static string SharedTextFile(){
+        string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DriveX");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir,"shared_text.txt");
+    }
+    void GetClipboard(Stream stream){
+        string txt="";
+        try{
+            var t=new System.Threading.Thread(()=>{
+                try{if(System.Windows.Forms.Clipboard.ContainsText())txt=System.Windows.Forms.Clipboard.GetText();}catch{}
+            });
+            t.SetApartmentState(System.Threading.ApartmentState.STA);t.Start();t.Join(400);
+        }catch{}
+        if(string.IsNullOrEmpty(txt)){
+            string f=SharedTextFile();
+            if(File.Exists(f))try{txt=File.ReadAllText(f,Encoding.UTF8);}catch{}
+        }
+        byte[] data=Encoding.UTF8.GetBytes(txt??"");
+        Headers(stream,"200 OK","text/plain; charset=utf-8",data.Length,"");
+        stream.Write(data,0,data.Length);
+    }
+    void SetClipboard(Stream stream,Dictionary<string,string> headers,string token){
+        if(!Valid(token)){Send(stream,"403 Forbidden","Session expired");return;}
+        int len=int.Parse(headers["Content-Length"]);
+        if(len<0||len>65536){Send(stream,"400 Bad Request","Too large");return;}
+        byte[] buf=new byte[len];int off=0;
+        while(off<len){int r=stream.Read(buf,off,len-off);if(r<=0)throw new IOException();off+=r;}
+        string txt=Encoding.UTF8.GetString(buf);
+        try{File.WriteAllText(SharedTextFile(),txt,Encoding.UTF8);}catch{}
+        try{
+            var t=new System.Threading.Thread(()=>{
+                try{if(!string.IsNullOrEmpty(txt))System.Windows.Forms.Clipboard.SetText(txt);}catch{}
+            });
+            t.SetApartmentState(System.Threading.ApartmentState.STA);t.Start();t.Join(400);
+        }catch{}
+        string preview=txt.Replace("\r"," ").Replace("\n"," ");
+        if(preview.Length>80)preview=preview.Substring(0,80)+"...";
+        AddTransferLog("ok","Text Drop",len,preview);
+        byte[] ok=Encoding.UTF8.GetBytes("Copied to PC clipboard");
+        Headers(stream,"200 OK","text/plain; charset=utf-8",ok.Length,"");
+        stream.Write(ok,0,ok.Length);
+    }
+    void ZipFolder(Stream stream,string id,string token){
+        if(!Valid(token)||downloadsOnly){Send(stream,"403 Forbidden","Forbidden");return;}
+        string dir;
+        try{dir=Node(id);}catch{Send(stream,"404 Not Found","Not found");return;}
+        if(!Directory.Exists(dir)){Send(stream,"404 Not Found","Not a folder");return;}
+        string tempZip=Path.Combine(Path.GetTempPath(),"dxzip_"+Guid.NewGuid().ToString("N")+".zip");
+        try{
+            long totalBytes=0;int count=0;
+            using(var fs=new FileStream(tempZip,FileMode.Create,FileAccess.ReadWrite,FileShare.None))
+            using(var arc=new ZipArchive(fs,ZipArchiveMode.Create,false)){
+                foreach(string file in Directory.EnumerateFiles(dir,"*",SearchOption.AllDirectories)){
+                    try{
+                        if(!Visible(file))continue;
+                        var fi=new FileInfo(file);
+                        if(totalBytes+fi.Length>512L*1024*1024||++count>2000)break;
+                        totalBytes+=fi.Length;
+                        string rel=file.Substring(dir.Length).TrimStart('\\','/').Replace('\\','/');
+                        var entry=arc.CreateEntry(rel,CompressionLevel.Fastest);
+                        using(var es=entry.Open())
+                        using(var src=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite,131072,FileOptions.SequentialScan))
+                            src.CopyTo(es,131072);
+                    }catch{}
+                }
+            }
+            string zipName=(Path.GetFileName(dir.TrimEnd('\\'))??"folder")+".zip";
+            using(var zfs=new FileStream(tempZip,FileMode.Open,FileAccess.Read,FileShare.Read,262144,FileOptions.SequentialScan)){
+                Headers(stream,"200 OK","application/zip",zfs.Length,"Content-Disposition: attachment; filename=\""+zipName.Replace("\"","")+"\"\r\n");
+                zfs.CopyTo(stream,262144);
+            }
+        }finally{
+            try{if(File.Exists(tempZip))File.Delete(tempZip);}catch{}
+        }
     }
 }
